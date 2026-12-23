@@ -148,8 +148,10 @@ export async function listTasks(filters = {}) {
       .total,
   );
   const rows = await query(
-    `${TASK_SELECT},
-       (SELECT COUNT(*) FROM maintenance_logs l WHERE l.task_id = t.id) AS total_logs
+    `SELECT t.*, p.name AS project_name, p.slug AS project_slug, p.client_id, p.status AS project_status,
+            p.staging_url, p.live_url,
+            (SELECT COUNT(*) FROM maintenance_logs l WHERE l.task_id = t.id) AS total_logs
+     FROM maintenance_tasks t JOIN projects p ON p.id = t.project_id
      ${whereSql}
      ORDER BY t.id DESC
      LIMIT ${limit} OFFSET ${offset}`,

@@ -327,6 +327,13 @@ describe('Alur agen lokal end-to-end', () => {
     assert.equal(createDbTask.body.data.is_active, true);
     assert.ok(createDbTask.body.data.next_run_at, 'Tugas harian aktif harus punya jadwal berikutnya');
 
+    // Daftar tugas untuk halaman Maintenance dashboard (termasuk jumlah log) harus bisa dimuat.
+    const listTasks = await auth(request(app).get('/api/maintenance/tasks?page=1&limit=10'));
+    assert.equal(listTasks.status, 200, JSON.stringify(listTasks.body));
+    const listedTask = listTasks.body.data.find((task) => task.id === dbTaskId);
+    assert.ok(listedTask, 'Tugas maintenance yang baru dibuat harus muncul di daftar');
+    assert.equal(Number(listedTask.total_logs), 0);
+
     const runDb = await auth(request(app).post(`/api/maintenance/tasks/${dbTaskId}/run`)).send({});
     assert.equal(runDb.status, 200, JSON.stringify(runDb.body));
     assert.equal(runDb.body.data.status, 'success');
