@@ -19,7 +19,7 @@ Sistem agen pengembangan website untuk digital agency: menerima kebutuhan client
 | 7 | Maintenance (tugas terjadwal, backup, laporan, scheduler) | Selesai |
 | 8 | Admin Dashboard (HTML/CSS/JS di `/admin/`) | Selesai |
 
-Seluruh phase sudah terpasang dan diuji (`npm test`: 79 test lulus, termasuk alur end-to-end mode lokal, auto-build dari chat, webhook WhatsApp, pipeline pesan Bot WhatsApp QR, jam operasional, kualitas balasan, pembuatan file proyek otomatis & editor file admin, serta penamaan folder proyek yang ringkas).
+Seluruh phase sudah terpasang dan diuji (`npm test`: 82 test lulus, termasuk alur end-to-end mode lokal, auto-build dari chat, webhook WhatsApp, pipeline pesan Bot WhatsApp QR, jam operasional, kualitas balasan, pembuatan file proyek otomatis & editor file admin, penamaan folder proyek ringkas, serta generator lokal aplikasi tabungan harian).
 
 Ditambah fitur operasional:
 
@@ -118,7 +118,7 @@ Test membutuhkan MySQL berjalan. Semua data uji (client, proyek, folder proyek u
 | Aspek | Mode Lokal (tanpa `OPENAI_API_KEY`) | Mode OpenAI (`OPENAI_API_KEY` terisi, `AI_DEMO_MODE=false`) |
 | --- | --- | --- |
 | Customer support WhatsApp | Balasan berbasis aturan + klasifikasi intent (sapaan, proyek baru, bug, fitur, maintenance, pertanyaan) | Agen support dengan function calling (`create_project_request`, `get_project_summary`, dll.) |
-| Build website | Generator template full-stack: `public/` (HTML/CSS/JS), `backend/server.js` (ESM), `database/schema.sql`, `tests/`, `Dockerfile`, `deploy/DEPLOYMENT.md` | Agen developer menulis file lewat tool, menjalankan test, memperbaiki hingga lulus |
+| Build website | Generator template full-stack: `public/` (HTML/CSS/JS), `backend/server.js` (ESM), `database/schema.sql`, `tests/`, `Dockerfile`, `deploy/DEPLOYMENT.md`. Untuk permintaan bertema tabungan/penghitung uang harian (pengeluaran & pemasukan), generator membuat **aplikasi tabungan fungsional** (form uang masuk/keluar, tanggal, tujuan, saldo otomatis, riwayat & localStorage); permintaan lain memakai template profil bisnis + formulir kontak | Agen developer menulis file lewat tool, menjalankan test, memperbaiki hingga lulus |
 | Perbaikan bug (problem solving) | **Jujur belum bisa memperbaiki**: hanya memeriksa file + menjalankan test, lalu membuat laporan draft "Belum Diperbaiki Otomatis" | Menganalisis kode, mengedit file, menjalankan test, laporan final hanya jika lulus |
 | Laporan | Selalu dibuat dari hasil nyata (test runner, aktivitas tool) | Sama |
 

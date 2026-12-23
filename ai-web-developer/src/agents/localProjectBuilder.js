@@ -1,3 +1,5 @@
+import { buildSavingsTrackerFiles, detectLocalAppType } from './localSavingsBuilder.js';
+
 export function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, (char) => {
     const map = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -553,7 +555,7 @@ const TEMPLATE_APP_JS = `(function () {
 })();
 `;
 
-function buildBackendServer({ businessName }) {
+export function buildBackendServer({ businessName }) {
   const siteNameLiteral = JSON.stringify(businessName);
   return `import http from 'node:http';
 import fs from 'node:fs/promises';
@@ -917,6 +919,11 @@ CREATE TABLE IF NOT EXISTS contact_messages (
 }
 
 export function buildTemplateFiles({ project, client }) {
+  // Permintaan berupa aplikasi tabungan/penghitung uang harian dibuatkan aplikasi fungsional, bukan landing page profil.
+  if (detectLocalAppType(project) === 'savings_tracker') {
+    return buildSavingsTrackerFiles({ project, client });
+  }
+
   const businessName = String(project.name || client.business_name || 'Bisnis Anda').trim();
   const tagline = 'Solusi digital yang mudah diakses dan profesional.';
   const description =
@@ -988,11 +995,16 @@ export async function buildLocalWebsite({ project, client, executeTool }) {
     };
   }
 
+  const appType = detectLocalAppType(project);
+  const summary =
+    appType === 'savings_tracker'
+      ? `Aplikasi tabungan harian "${project.name}" dibuat dengan generator lokal: catat uang masuk & pengeluaran, saldo otomatis, riwayat lengkap dengan tanggal dan tujuan, backend Node.js, schema database MySQL, dan pengujian otomatis.`
+      : `Website "${project.name}" dibuat dengan generator lokal: frontend responsif, backend Node.js, ` +
+        'schema database MySQL, dan pengujian otomatis.';
+
   return {
     mode: 'local',
-    summary:
-      `Website "${project.name}" dibuat dengan generator lokal: frontend responsif, backend Node.js, ` +
-      'schema database MySQL, dan pengujian otomatis.',
+    summary,
     files: written,
     testResult,
   };
