@@ -1,0 +1,32 @@
+# Dependencies
+node_modules/
+
+# Environment (jangan pernah commit kredensial)
+.env
+.env.*
+!.env.example
+
+# Log, backup, dan file sementara
+logs/
+backups/
+*.log
+npm-debug.log*
+tmp/
+temp/
+
+# Hasil build / coverage
+dist/
+coverage/
+.vscode/
+.idea/
+
+# Sesi login bot WhatsApp (QR) — berisi kredensial perangkat tertaut, jangan pernah di-commit
+auth_info_baileys/
+
+# File proyek client dibuat oleh agent (hanya .gitkeep yang dilacak)
+projects/*
+!projects/.gitkeep
+
+# OS
+.DS_Store
+Thumbs.db

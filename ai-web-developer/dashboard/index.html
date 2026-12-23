@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Dashboard admin AI Web Developer Agent">
+  <title>Dashboard Admin — AI Web Developer Agent</title>
+  <link rel="stylesheet" href="./assets/styles.css">
+</head>
+<body>
+  <div id="login-view" class="login-view">
+    <form id="login-form" class="login-card" autocomplete="off">
+      <div class="login-brand">
+        <span class="brand-mark" aria-hidden="true">AI</span>
+        <div>
+          <strong>AI Web Developer Agent</strong>
+          <span>Dashboard Admin</span>
+        </div>
+      </div>
+      <h1>Masuk ke Dashboard</h1>
+      <p class="login-desc">Masukkan <code>ADMIN_API_KEY</code> dari file <code>.env</code>. Kunci disimpan di sessionStorage browser dan dikirim lewat header <code>x-admin-key</code>.</p>
+      <label for="admin-key">Admin API Key</label>
+      <input id="admin-key" name="admin_key" type="password" placeholder="Tempel admin key di sini" required minlength="8" autofocus>
+      <button type="submit" class="btn btn-primary btn-block">Masuk</button>
+      <p id="login-error" class="login-error" role="alert"></p>
+    </form>
+  </div>
+
+  <div id="app-view" class="app-shell hidden">
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-brand">
+        <span class="brand-mark" aria-hidden="true">AI</span>
+        <div>
+          <strong>AI Web Developer</strong>
+          <span>Panel Admin</span>
+        </div>
+      </div>
+      <nav id="nav" class="nav" aria-label="Navigasi dashboard">
+        <button type="button" class="nav-item active" data-page="overview"><span class="nav-icon">◈</span>Overview</button>
+        <button type="button" class="nav-item" data-page="clients"><span class="nav-icon">◉</span>Clients</button>
+        <button type="button" class="nav-item" data-page="conversations"><span class="nav-icon">✉</span>Percakapan</button>
+        <button type="button" class="nav-item" data-page="projects"><span class="nav-icon">▤</span>Proyek</button>
+        <button type="button" class="nav-item" data-page="requests"><span class="nav-icon">✎</span>Request</button>
+        <button type="button" class="nav-item" data-page="maintenance"><span class="nav-icon">⚙</span>Maintenance</button>
+        <button type="button" class="nav-item" data-page="reports"><span class="nav-icon">▦</span>Laporan</button>
+        <button type="button" class="nav-item" data-page="activities"><span class="nav-icon">◔</span>Aktivitas AI</button>
+        <button type="button" class="nav-item" data-page="simulator"><span class="nav-icon">➤</span>Simulator WA</button>
+      </nav>
+      <div class="sidebar-footer">
+        <span id="sidebar-mode" class="mode-chip">Memuat...</span>
+        <small>Data nyata dari database. Tidak ada klaim pekerjaan tanpa bukti aktivitas.</small>
+      </div>
+    </aside>
+    <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+
+    <div class="main">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" id="menu-toggle" class="icon-btn" aria-label="Buka menu">☰</button>
+          <h1 id="page-title">Overview</h1>
+        </div>
+        <div class="topbar-actions">
+          <span id="mode-badge" class="mode-badge" title="Mode sistem">…</span>
+          <button type="button" id="refresh-btn" class="btn btn-ghost btn-sm">⟳ Muat ulang</button>
+          <button type="button" id="logout-btn" class="btn btn-ghost btn-sm">Keluar</button>
+        </div>
+      </header>
+      <main id="content" class="content" tabindex="-1">
+        <div class="loading">Memuat data...</div>
+      </main>
+    </div>
+  </div>
+
+  <div id="modal-root" class="modal-root hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-backdrop" id="modal-backdrop"></div>
+    <div class="modal">
+      <div class="modal-head">
+        <h2 id="modal-title">Detail</h2>
+        <button type="button" class="icon-btn" id="modal-close" aria-label="Tutup">✕</button>
+      </div>
+      <div class="modal-body" id="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="toast-root" class="toast-root" aria-live="polite"></div>
+
+  <script src="./assets/app.js" defer></script>
+</body>
+</html>
