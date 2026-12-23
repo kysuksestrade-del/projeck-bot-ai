@@ -19,7 +19,7 @@ Sistem agen pengembangan website untuk digital agency: menerima kebutuhan client
 | 7 | Maintenance (tugas terjadwal, backup, laporan, scheduler) | Selesai |
 | 8 | Admin Dashboard (HTML/CSS/JS di `/admin/`) | Selesai |
 
-Seluruh phase sudah terpasang dan diuji (`npm test`: 75 test lulus, termasuk alur end-to-end mode lokal, auto-build dari chat, webhook WhatsApp, pipeline pesan Bot WhatsApp QR, jam operasional, kualitas balasan, serta pembuatan file proyek otomatis & editor file admin).
+Seluruh phase sudah terpasang dan diuji (`npm test`: 79 test lulus, termasuk alur end-to-end mode lokal, auto-build dari chat, webhook WhatsApp, pipeline pesan Bot WhatsApp QR, jam operasional, kualitas balasan, pembuatan file proyek otomatis & editor file admin, serta penamaan folder proyek yang ringkas).
 
 Ditambah fitur operasional:
 
@@ -319,6 +319,7 @@ Contoh config tugas: `{"max_response_ms": 2000, "include_backup": true, "auto_fi
 - Secara default semua folder proyek disimpan di **`Documents/AI Web Developer Projects/<slug>/`** di laptop ini (di komputer ini: `C:\Users\Hype AMD\Documents\AI Web Developer Projects`).
 - Lokasi dapat diubah lewat `PROJECTS_DIR` di `.env` (path absolut atau relatif terhadap folder aplikasi). Jika dikosongkan, aplikasi otomatis memakai folder Documents user.
 - Folder proyek lama yang sebelumnya berada di `ai-web-developer/projects/` tetap dapat dibaca karena path proyek dihitung dari `slug` di bawah `PROJECTS_DIR` (sudah dipindahkan ke Documents pada pemasangan fitur ini).
+- **Nama folder proyek dibuat ringkas dan deskriptif** dari kata kunci penting permintaan client (bukan menyalin kalimat mentah client): sapaan, kata perintah seperti "buat/bikin/tolong", kata sambung, dan kata duplikat dibuang; slug dibatasi maksimal 5 kata / 40 karakter. Contoh: "Buat sebuah web pesanan yang ada waktu klien pesan..." → `web-pesanan-waktu-klien-pesan`; "tolong buat web yang bisa menghitung uang harian seperti tabung..." → `web-menghitung-uang-harian-tabung`. Jika slug sudah dipakai, otomatis diberi akhiran `-2`, `-3`, dst. Slug yang sama dipakai untuk folder proyek, URL pratinjau `/preview/<slug>/`, dan nama repository GitHub default.
 - Folder dan file setiap proyek dapat dilihat lokasinya di dashboard: **Overview → Lingkungan Sistem → Lokasi Folder Proyek** dan di detail proyek bagian **File Proyek**.
 
 ### Pembuatan file otomatis

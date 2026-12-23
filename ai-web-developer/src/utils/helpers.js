@@ -64,6 +64,67 @@ export function slugify(text, fallback = 'project') {
   return slug || fallback;
 }
 
+// Kata-kata umum dalam permintaan client yang tidak perlu ikut menjadi nama folder proyek.
+const PROJECT_SLUG_STOPWORDS = new Set([
+  'a', 'an', 'and', 'for', 'in', 'my', 'of', 'on', 'or', 'the', 'to', 'want', 'need', 'make', 'create',
+  'ada', 'adalah', 'agar', 'akan', 'aku', 'assalamualaikum', 'bangun', 'bantu', 'beberapa', 'bikin', 'bikinkan',
+  'bisa', 'bisakah', 'bu', 'buat', 'buatkan', 'butuh', 'dalam', 'dan', 'dapat', 'dari', 'deh', 'dengan',
+  'desain', 'desainkan', 'di', 'dibangun', 'dibuatkan', 'dibikinkan', 'dgn', 'dong', 'dri', 'fitur',
+  'gan', 'gue', 'gw', 'hai', 'halo', 'harus', 'hello', 'hi', 'hrus', 'ini', 'ingin', 'itu', 'jadi', 'juga', 'ka',
+  'kak', 'kalau', 'kalo', 'kami', 'kapan', 'kita', 'klo', 'lewat', 'lalu', 'malam', 'mas', 'mau', 'mbak', 'melalui',
+  'membangun',
+  'membuat', 'membuatkan', 'membutuhkan', 'memiliki', 'menjadi', 'min', 'mirip', 'mohon', 'nya', 'pak',
+  'para', 'pagi', 'pengen', 'permisi', 'pingin', 'punya', 'rancang', 'rancangkan', 'sama', 'saya', 'secara', 'sebuah',
+  'selamat', 'seperti', 'setiap', 'siang', 'sih', 'sis', 'sore', 'sprti', 'suatu', 'sudah', 'sdh', 'tadi', 'tanpa',
+  'terus', 'tersebut',
+  'tiap', 'tolong', 'trus', 'udah', 'untuk', 'utk', 'ya', 'yah', 'yang',
+]);
+
+/** Token yang maknanya setara agar slug tidak berulang (mis. website -> web). */
+const SLUG_TOKEN_ALIASES = {
+  website: 'web',
+  webnya: 'web',
+  situs: 'web',
+};
+
+/**
+ * Membuat slug proyek yang ringkas namun deskriptif dari kalimat permintaan client.
+ * Contoh: "Buat sebuah web pesanan yang ada waktu klien pesan..." -> "web-pesanan-waktu-klien-pesan".
+ * Kata sambung/perintah umum dibuang, duplikat dihapus, dibatasi `maxWords` kata dan `maxLength` karakter.
+ */
+export function conciseSlug(text, { fallback = 'project', maxWords = 5, maxLength = 40 } = {}) {
+  const tokens = String(text ?? '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+    .map((raw) => {
+      let token = SLUG_TOKEN_ALIASES[raw] || raw;
+      if (token.length > 4 && token.endsWith('nya')) token = token.slice(0, -3);
+      return SLUG_TOKEN_ALIASES[token] || token;
+    })
+    .filter((token) => token.length > 1 && !PROJECT_SLUG_STOPWORDS.has(token));
+
+  const unique = [];
+  for (const token of tokens) {
+    if (!unique.includes(token)) unique.push(token);
+  }
+
+  const picked = [];
+  let length = 0;
+  for (const token of unique) {
+    if (picked.length >= maxWords) break;
+    const nextLength = length + (picked.length ? 1 : 0) + token.length;
+    if (picked.length && nextLength > maxLength) break;
+    picked.push(token);
+    length = nextLength;
+  }
+
+  const slug = picked.join('-').slice(0, maxLength).replace(/-+$/g, '');
+  return slug || fallback;
+}
+
 export function truncate(text, max = 255) {
   const value = String(text ?? '');
   return value.length > max ? `${value.slice(0, max - 1)}…` : value;

@@ -4,12 +4,12 @@ import config from '../config/env.js';
 import { query } from '../config/database.js';
 import { badRequest, notFound } from '../utils/errors.js';
 import {
+  conciseSlug,
   optionalString,
   parseJson,
   parsePagination,
   pickDefined,
   requireString,
-  slugify,
   toJsonParam,
 } from '../utils/helpers.js';
 import { getClientById } from './clientService.js';
@@ -64,7 +64,7 @@ function validateDateOnly(value, fieldName) {
 }
 
 async function generateUniqueSlug(name) {
-  const base = slugify(name, 'project');
+  const base = conciseSlug(name, { fallback: 'project', maxWords: 5, maxLength: 40 });
   let candidate = base;
   let counter = 2;
   // Cek berulang sampai menemukan slug yang belum dipakai.

@@ -78,6 +78,8 @@ describe('Auto-build proyek dari chat WhatsApp (mode lokal)', () => {
 
     assert.equal(data.request.category, 'new_project');
     assert.equal(data.request.title, 'Website company profile untuk toko roti', 'Judul request dibersihkan dari sapaan');
+    assert.ok(slug.length <= 40, `Slug folder proyek harus ringkas (<= 40 karakter), didapat "${slug}"`);
+    assert.equal(slug, 'web-company-profile-toko-roti', 'Slug folder proyek diambil dari kata kunci penting, bukan kalimat client mentah');
 
     // Proyek otomatis langsung dibuatkan folder + file awal di disk (walau build masih berjalan).
     const autoDir = path.join(config.projectsDir, slug);
