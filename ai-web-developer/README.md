@@ -101,6 +101,9 @@ Semua layanan berjalan **lokal di laptop ini** (bukan server orang lain): aplika
 - **`start-local.bat`** (klik 2x di folder `ai-web-developer`): menyalakan MySQL lokal bila mati, menjalankan server aplikasi di jendela **AI Web Developer Server**, menunggu sampai sehat, lalu membuka dashboard di browser.
 - **`stop-local.bat`** (klik 2x): mematikan server aplikasi (port 3000) dan MySQL lokal dengan rapi. Data tidak hilang.
 - **`run-server.bat`**: dijalankan otomatis oleh `start-local.bat`; bisa juga dipakai manual untuk menjalankan server di jendela sendiri. Tutup jendelanya atau tekan `Ctrl+C` untuk menghentikan server.
+- **`autostart-on.bat`** (klik 2x): memasang autostart Windows untuk user ini. Setiap login Windows, `start-local.bat --no-browser` dijalankan otomatis (shortcut di folder Startup): MySQL dinyalakan bila mati, server dijalankan di jendela **AI Web Developer Server** (minimized), tanpa membuka browser. Tidak perlu hak Admin.
+- **`autostart-off.bat`** (klik 2x): melepas autostart (menghapus shortcut Startup). Server/MySQL yang sedang berjalan tetap hidup; matikan dengan `stop-local.bat` bila perlu.
+- **`start-local.bat --no-browser`**: varian yang dipakai autostart; melewati langkah membuka dashboard dan menjalankan jendela server dalam keadaan minimized.
 - Manual: nyalakan MySQL lewat **Laragon → Start All**, lalu di folder `ai-web-developer` jalankan `npm start` (Ctrl+C untuk berhenti). Atau matikan lewat **Laragon → Stop All**.
 
 ### 5. Uji tanpa WhatsApp/OpenAI asli
