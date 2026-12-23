@@ -94,6 +94,15 @@ Server berjalan di `http://localhost:3000` dan scheduler maintenance aktif (dapa
 - URL: `http://localhost:3000/admin/`
 - Login memakai nilai **`ADMIN_API_KEY`** dari file `.env` (kunci disimpan di `sessionStorage` browser dan dikirim lewat header `x-admin-key`).
 
+### Menyalakan & mematikan lokal sendiri (tanpa terminal)
+
+Semua layanan berjalan **lokal di laptop ini** (bukan server orang lain): aplikasi Node.js di `localhost:3000` dan database MySQL Laragon di `127.0.0.1:3306` (data di `C:\laragon\data\mysql-8`).
+
+- **`start-local.bat`** (klik 2x di folder `ai-web-developer`): menyalakan MySQL lokal bila mati, menjalankan server aplikasi di jendela **AI Web Developer Server**, menunggu sampai sehat, lalu membuka dashboard di browser.
+- **`stop-local.bat`** (klik 2x): mematikan server aplikasi (port 3000) dan MySQL lokal dengan rapi. Data tidak hilang.
+- **`run-server.bat`**: dijalankan otomatis oleh `start-local.bat`; bisa juga dipakai manual untuk menjalankan server di jendela sendiri. Tutup jendelanya atau tekan `Ctrl+C` untuk menghentikan server.
+- Manual: nyalakan MySQL lewat **Laragon → Start All**, lalu di folder `ai-web-developer` jalankan `npm start` (Ctrl+C untuk berhenti). Atau matikan lewat **Laragon → Stop All**.
+
 ### 5. Uji tanpa WhatsApp/OpenAI asli
 
 Buka menu **Simulator WA** di dashboard, isi nomor, nama, dan pesan (mis. "Halo, saya ingin membuat website company profile untuk toko kue saya."), lalu kirim. Pesan, balasan agen, permintaan proyek, proyek baru, dan aktivitas tercatat nyata di database:
