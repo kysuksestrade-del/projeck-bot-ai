@@ -182,7 +182,7 @@ td.actions { white-space: nowrap; }
 td .btn + .btn { margin-left: 4px; }
 .cell-main { font-weight: 700; color: var(--ink); }
 .cell-sub { color: var(--muted); font-size: 0.8rem; margin-top: 2px; }
-.cell-clip { max-width: 320px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.cell-clip { max-width: 320px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; }
 .nowrap { white-space: nowrap; }
 .mono { font-family: var(--mono); font-size: 0.84rem; }
 .muted { color: var(--muted); }
@@ -231,7 +231,7 @@ pre.report { margin: 0; padding: 16px; border-radius: 10px; background: #f8fafc;
 .list-plain li { padding: 11px 13px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
 .list-plain .li-title { font-weight: 700; color: var(--ink); }
 .list-plain .li-sub { color: var(--muted); font-size: 0.82rem; margin-top: 2px; }
-.list-plain .inbox-text { margin-top: 4px; color: var(--ink); font-size: 0.9rem; white-space: pre-wrap; word-break: break-word; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.list-plain .inbox-text { margin-top: 4px; color: var(--ink); font-size: 0.9rem; white-space: pre-wrap; word-break: break-word; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; }
 .progress-note { padding: 10px 12px; background: #eff6ff; border: 1px dashed #93c5fd; border-radius: 10px; color: #1e40af; font-size: 0.86rem; }
 
 /* Chat (percakapan) */
