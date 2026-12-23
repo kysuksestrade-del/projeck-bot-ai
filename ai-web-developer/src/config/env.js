@@ -44,10 +44,25 @@ function readString(name, defaultValue = '') {
 }
 
 function readCorsOrigins(raw) {
-  if (!raw || raw.trim() === '' || raw.trim() === '*') return '*';
+  // Default & wildcard "*" = same-origin saja (tidak ada header CORS lintas origin).
+  if (!raw || raw.trim() === '' || raw.trim() === '*') return [];
   const origins = raw.split(',').map((origin) => origin.trim()).filter(Boolean);
-  if (origins.length === 0 || origins.includes('*')) return '*';
-  return origins;
+  return origins.filter((origin) => {
+    try {
+      const parsed = new URL(origin);
+      return ['http:', 'https:'].includes(parsed.protocol) && parsed.origin === origin;
+    } catch {
+      return false;
+    }
+  });
+}
+
+function readHost(name, defaultValue) {
+  const value = readString(name, defaultValue);
+  if (!/^[a-zA-Z0-9.:-]+$/.test(value) || value.length > 255) {
+    throw new Error(`Konfigurasi "${name}" bukan alamat host yang valid (contoh: 127.0.0.1 atau 0.0.0.0).`);
+  }
+  return value;
 }
 
 function readUrl(name, defaultValue) {
@@ -126,6 +141,10 @@ const config = Object.freeze({
   env: nodeEnv,
   isProduction: nodeEnv === 'production',
   port: readInteger('PORT', 3000, { min: 1, max: 65535 }),
+  // Default hanya bisa diakses dari komputer ini (localhost). Set HOST=0.0.0.0 hanya bila memang
+  // ingin dibuka ke LAN (disarankan lewat VPN/TLS + firewall terbatas).
+  host: readHost('HOST', '127.0.0.1'),
+  trustProxy: readBoolean('TRUST_PROXY', false),
   appBaseUrl,
   adminApiKey: requireEnv('ADMIN_API_KEY'),
   corsOrigins: readCorsOrigins(process.env.CORS_ORIGIN),
@@ -136,6 +155,10 @@ const config = Object.freeze({
     port: readInteger('DB_PORT', 3306, { min: 1, max: 65535 }),
     user: requireEnv('DB_USER'),
     password: process.env.DB_PASSWORD ?? '',
+    // Kredensial admin opsional khusus untuk `npm run db:setup` (butuh hak DDL).
+    // Kosong = memakai DB_USER/DB_PASSWORD. Aplikasi runtime tetap memakai DB_USER (hanya DML).
+    adminUser: readString('DB_ADMIN_USER'),
+    adminPassword: process.env.DB_ADMIN_PASSWORD ?? '',
     name: requireEnv('DB_NAME'),
     connectionLimit: readInteger('DB_CONNECTION_LIMIT', 10, { min: 1, max: 100 }),
   }),
@@ -151,6 +174,8 @@ const config = Object.freeze({
     phoneNumberId: whatsappPhoneNumberId,
     verifyToken: requireEnv('WHATSAPP_VERIFY_TOKEN'),
     appSecret: readString('WHATSAPP_APP_SECRET'),
+    // Webhook tanpa signature hanya diizinkan bila flag eksplisit ini true dan bukan production.
+    allowUnsignedWebhook: nodeEnv !== 'production' && readBoolean('WHATSAPP_ALLOW_UNSIGNED_WEBHOOK', false),
     apiVersion: readString('WHATSAPP_API_VERSION', 'v21.0'),
     cloudConfigured: whatsappCloudConfigured,
     // true = paksa dry-run untuk semua transport (pesan tidak benar-benar dikirim).
@@ -199,8 +224,30 @@ const config = Object.freeze({
     // Permintaan proyek baru dari chat/WhatsApp otomatis dibuatkan proyek dan langsung dibangun di background.
     autoBuildFromChat: readBoolean('AUTO_BUILD_FROM_CHAT', true),
   }),
+  rateLimit: Object.freeze({
+    enabled: readBoolean('RATE_LIMIT_ENABLED', true),
+    api: Object.freeze({
+      windowMs: readInteger('RATE_LIMIT_API_WINDOW_MS', 15 * 60 * 1000, { min: 1000, max: 24 * 60 * 60 * 1000 }),
+      limit: readInteger('RATE_LIMIT_API_MAX', nodeEnv === 'test' ? 10000 : 1200, { min: 1, max: 1000000 }),
+    }),
+    adminAuth: Object.freeze({
+      windowMs: readInteger('RATE_LIMIT_ADMIN_WINDOW_MS', 15 * 60 * 1000, { min: 1000, max: 24 * 60 * 60 * 1000 }),
+      // Hanya request gagal (mis. key admin salah) yang dihitung.
+      limit: readInteger('RATE_LIMIT_ADMIN_MAX', nodeEnv === 'test' ? 50 : 20, { min: 1, max: 1000000 }),
+    }),
+    contact: Object.freeze({
+      windowMs: readInteger('RATE_LIMIT_CONTACT_WINDOW_MS', 10 * 60 * 1000, { min: 1000, max: 24 * 60 * 60 * 1000 }),
+      limit: readInteger('RATE_LIMIT_CONTACT_MAX', nodeEnv === 'test' ? 1000 : 10, { min: 1, max: 1000000 }),
+    }),
+    webhook: Object.freeze({
+      windowMs: readInteger('RATE_LIMIT_WEBHOOK_WINDOW_MS', 60 * 1000, { min: 1000, max: 60 * 60 * 1000 }),
+      limit: readInteger('RATE_LIMIT_WEBHOOK_MAX', nodeEnv === 'test' ? 1000 : 120, { min: 1, max: 1000000 }),
+    }),
+  }),
   sandbox: Object.freeze({
     commandTimeoutMs: readInteger('SANDBOX_COMMAND_TIMEOUT_MS', 30000, { min: 1000, max: 300000 }),
+    // false = blokir eksekusi file test proyek (node --test) untuk lingkungan yang tidak tepercaya.
+    testExecutionEnabled: readBoolean('SANDBOX_TEST_EXECUTION_ENABLED', true),
   }),
   scheduler: Object.freeze({
     enabled: readBoolean('SCHEDULER_ENABLED', true),
@@ -209,6 +256,8 @@ const config = Object.freeze({
   backup: Object.freeze({
     dir: resolveFromRoot(backupDirRaw, path.join(rootDir, 'backups')),
     mysqlDumpPath: readString('MYSQLDUMP_PATH'),
+    // Jumlah file backup .sql terbaru yang disimpan; selebihnya dihapus otomatis.
+    retention: readInteger('BACKUP_RETENTION', 10, { min: 1, max: 100 }),
   }),
 });
 

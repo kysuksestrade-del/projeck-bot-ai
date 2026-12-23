@@ -8,11 +8,16 @@ import config from './config/env.js';
 import apiRouter from './routes/index.js';
 import notFoundHandler from './middleware/notFound.js';
 import errorHandler from './middleware/errorHandler.js';
+import { apiLimiter } from './middleware/rateLimit.js';
 
 const app = express();
 const SLUG_PATTERN = /^[a-z0-9-]+$/;
 
 app.disable('x-powered-by');
+if (config.trustProxy) {
+  // Aktifkan hanya bila berada di belakang reverse proxy tepercaya (HTTPS/Nginx).
+  app.set('trust proxy', 1);
+}
 app.use(
   helmet({
     crossOriginResourcePolicy: { policy: 'cross-origin' },
@@ -21,7 +26,10 @@ app.use(
       : { directives: { 'upgrade-insecure-requests': null } },
   }),
 );
-app.use(cors({ origin: config.corsOrigins }));
+// CORS hanya aktif bila CORS_ORIGIN berisi origin eksplisit (bukan wildcard).
+if (config.corsOrigins.length) {
+  app.use(cors({ origin: config.corsOrigins }));
+}
 
 // Simpan body mentah untuk verifikasi signature webhook WhatsApp (X-Hub-Signature-256).
 app.use(
@@ -58,7 +66,8 @@ app.use(
     index: 'index.html',
     extensions: ['html'],
     setHeaders: (res) => {
-      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     },
   }),
 );
@@ -99,7 +108,7 @@ app.use('/preview/:slug', (req, res, next) => {
   })(req, res, next);
 });
 
-app.use('/api', apiRouter);
+app.use('/api', apiLimiter, apiRouter);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

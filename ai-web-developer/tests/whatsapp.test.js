@@ -3,16 +3,20 @@ process.env.OPENAI_API_KEY = '';
 process.env.AI_DEMO_MODE = '';
 process.env.WHATSAPP_ACCESS_TOKEN = '';
 process.env.WHATSAPP_PHONE_NUMBER_ID = '';
-process.env.WHATSAPP_APP_SECRET = '';
+process.env.WHATSAPP_APP_SECRET = 'test-webhook-secret';
+process.env.WHATSAPP_ALLOW_UNSIGNED_WEBHOOK = 'false';
 process.env.WHATSAPP_WEB_ENABLED = 'false';
 process.env.GITHUB_TOKEN = '';
 // Test ini fokus pada webhook/pesan; auto-build dari chat diuji di autoBuildFlow.test.js.
 process.env.AUTO_BUILD_FROM_CHAT = 'false';
 
+import crypto from 'node:crypto';
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import request from 'supertest';
 import { createCleanupTracker, pollUntil, uniqueDigits, uniqueSuffix } from './support/helpers.js';
+
+const WEBHOOK_SECRET = 'test-webhook-secret';
 
 let app;
 let closeDatabase;
@@ -24,6 +28,19 @@ const phone = uniqueDigits('62893', 8);
 const waMessageId = `wamid.test.${uniqueSuffix()}`;
 let clientId;
 let conversationId;
+
+function signWebhookBody(rawBody, secret = WEBHOOK_SECRET) {
+  return `sha256=${crypto.createHmac('sha256', secret).update(rawBody).digest('hex')}`;
+}
+
+function postWebhook(payload) {
+  const rawBody = JSON.stringify(payload);
+  return request(app)
+    .post('/api/webhooks/whatsapp')
+    .set('Content-Type', 'application/json')
+    .set('x-hub-signature-256', signWebhookBody(rawBody))
+    .send(rawBody);
+}
 
 function buildWebhookPayload({ messages = [], statuses = [], contacts = [] }) {
   return {
@@ -93,8 +110,30 @@ describe('Webhook WhatsApp Cloud API', () => {
     assert.equal(response.status, 403);
   });
 
+  test('POST tanpa signature X-Hub-Signature-256 ditolak 401', async () => {
+    const response = await request(app)
+      .post('/api/webhooks/whatsapp')
+      .send({ object: 'whatsapp_business_account', entry: [] });
+
+    assert.equal(response.status, 401);
+    assert.equal(response.body.success, false);
+    assert.equal(response.body.error.code, 401);
+  });
+
+  test('POST dengan signature salah ditolak 401', async () => {
+    const rawBody = JSON.stringify({ object: 'whatsapp_business_account', entry: [] });
+    const response = await request(app)
+      .post('/api/webhooks/whatsapp')
+      .set('Content-Type', 'application/json')
+      .set('x-hub-signature-256', signWebhookBody(rawBody, 'secret-salah'))
+      .send(rawBody);
+
+    assert.equal(response.status, 401);
+    assert.equal(response.body.success, false);
+  });
+
   test('POST payload kosong / tanpa pesan dibalas 200', async () => {
-    const response = await request(app).post('/api/webhooks/whatsapp').send({ object: 'whatsapp_business_account', entry: [] });
+    const response = await postWebhook({ object: 'whatsapp_business_account', entry: [] });
 
     assert.equal(response.status, 200);
     assert.equal(response.body.received, true);
@@ -116,7 +155,7 @@ describe('Webhook WhatsApp Cloud API', () => {
       ],
     });
 
-    const response = await request(app).post('/api/webhooks/whatsapp').send(payload);
+    const response = await postWebhook(payload);
     assert.equal(response.status, 200);
     assert.equal(response.body.success, true);
     assert.equal(response.body.data.accepted.length, 1);
@@ -171,7 +210,7 @@ describe('Webhook WhatsApp Cloud API', () => {
       ],
     });
 
-    const response = await request(app).post('/api/webhooks/whatsapp').send(payload);
+    const response = await postWebhook(payload);
     assert.equal(response.status, 200);
     assert.equal(response.body.data.accepted.length, 0);
     assert.equal(response.body.data.duplicates, 1);
@@ -194,7 +233,7 @@ describe('Webhook WhatsApp Cloud API', () => {
     const payload = buildWebhookPayload({
       statuses: [{ id: simulatedWaId, status: 'delivered', recipient_id: phone }],
     });
-    const response = await request(app).post('/api/webhooks/whatsapp').send(payload);
+    const response = await postWebhook(payload);
     assert.equal(response.status, 200);
     assert.equal(response.body.data.statusUpdates, 1);
 
@@ -204,7 +243,7 @@ describe('Webhook WhatsApp Cloud API', () => {
     const readPayload = buildWebhookPayload({
       statuses: [{ id: simulatedWaId, status: 'read', recipient_id: phone }],
     });
-    const readResponse = await request(app).post('/api/webhooks/whatsapp').send(readPayload);
+    const readResponse = await postWebhook(readPayload);
     assert.equal(readResponse.status, 200);
     const updatedRead = await query('SELECT status FROM messages WHERE id = ?', [outbound[0].id]);
     assert.equal(updatedRead[0].status, 'read');

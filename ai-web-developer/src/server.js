@@ -25,10 +25,14 @@ async function startServer() {
     console.warn(`[projects] Gagal menyiapkan folder proyek "${config.projectsDir}": ${error.message}`);
   }
 
-  const server = app.listen(config.port, () => {
-    console.log(`[server] ${config.appName} berjalan di http://localhost:${config.port} (${config.env}).`);
-    console.log(`[server] Health check : http://localhost:${config.port}/api/health`);
-    console.log(`[server] Dashboard    : http://localhost:${config.port}/admin/`);
+  const localOnly = ['127.0.0.1', '::1', 'localhost'].includes(config.host);
+  const displayHost = localOnly ? 'localhost' : config.host;
+  const server = app.listen(config.port, config.host, () => {
+    console.log(
+      `[server] ${config.appName} berjalan di http://${displayHost}:${config.port} (${config.env}; ${localOnly ? 'hanya bisa diakses dari komputer ini' : `terbuka ke jaringan pada ${config.host}`}).`,
+    );
+    console.log(`[server] Health check : http://${displayHost}:${config.port}/api/health`);
+    console.log(`[server] Dashboard    : http://${displayHost}:${config.port}/admin/`);
     console.log(
       `[server] Mode AI      : ${isAiEnabled() ? `OpenAI (${config.openai.model})` : 'lokal (OPENAI_API_KEY belum diisi; generator & balasan berbasis aturan)'}.`,
     );

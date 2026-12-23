@@ -19,7 +19,7 @@ Sistem agen pengembangan website untuk digital agency: menerima kebutuhan client
 | 7 | Maintenance (tugas terjadwal, backup, laporan, scheduler) | Selesai |
 | 8 | Admin Dashboard (HTML/CSS/JS di `/admin/`) | Selesai |
 
-Seluruh phase sudah terpasang dan diuji (`npm test`: 82 test lulus, termasuk alur end-to-end mode lokal, auto-build dari chat, webhook WhatsApp, pipeline pesan Bot WhatsApp QR, jam operasional, kualitas balasan, pembuatan file proyek otomatis & editor file admin, penamaan folder proyek ringkas, serta generator lokal aplikasi tabungan harian).
+Seluruh phase sudah terpasang dan diuji (`npm test`: 94 test lulus, termasuk alur end-to-end mode lokal, auto-build dari chat, webhook WhatsApp, pipeline pesan Bot WhatsApp QR, jam operasional, kualitas balasan, pembuatan file proyek otomatis & editor file admin, penamaan folder proyek ringkas, generator lokal aplikasi tabungan harian, serta pengujian keamanan: header/CSP, CORS, rate limit 429, SSRF, dan webhook fail-closed).
 
 Ditambah fitur operasional:
 
@@ -40,7 +40,7 @@ Ditambah fitur operasional:
 - WhatsApp Cloud API (Meta) — opsional (jalur resmi)
 - Bot WhatsApp via WhatsApp Web/Baileys + `qrcode` + `pino` — login scan QR, alternatif tanpa Meta Cloud API
 - GitHub REST API — opsional
-- Axios, dotenv, helmet, cors, morgan
+- Axios, dotenv, helmet, cors, morgan, express-rate-limit
 - Dashboard: HTML + CSS + JavaScript vanilla (tanpa build step)
 - Testing: `node --test` + Supertest
 
@@ -49,7 +49,7 @@ Ditambah fitur operasional:
 ## Prasyarat
 
 - Node.js >= 20
-- MySQL 8.x berjalan (contoh: Laragon di `127.0.0.1:3306`, user `root`)
+- MySQL 8.x berjalan di `127.0.0.1:3306` (contoh: Laragon) dengan user aplikasi terbatas (mis. `aiwd_app`; hanya `SELECT, INSERT, UPDATE, DELETE` pada database aplikasi, bukan `root`)
 - (Opsional) `mysqldump` untuk backup — jika tidak ada, sistem memakai dump SQL berbasis JavaScript
 
 ---
@@ -79,6 +79,8 @@ npm run db:check
 
 `db:setup` membuat database `ai_web_developer`, 10 tabel, 15 foreign key, dan otomatis memigrasikan kolom `project_requests.source` (menambah nilai `website`) pada database lama.
 
+> `db:setup` membutuhkan hak admin database (DDL). Karena `DB_USER` aplikasi sengaja dibatasi DML saja, jalankan dengan akun admin sementara, misalnya di PowerShell: `$env:DB_ADMIN_USER='root'; $env:DB_ADMIN_PASSWORD=''; npm run db:setup` (kosongkan lagi setelah selesai). Contoh membuat user aplikasi: `CREATE USER 'aiwd_app'@'127.0.0.1' IDENTIFIED BY '<password-kuat>'; GRANT SELECT, INSERT, UPDATE, DELETE ON ai_web_developer.* TO 'aiwd_app'@'127.0.0.1';`
+
 ### 3. Jalankan server
 
 ```powershell
@@ -87,7 +89,7 @@ npm run dev     # node --watch
 npm start
 ```
 
-Server berjalan di `http://localhost:3000` dan scheduler maintenance aktif (dapat dimatikan dengan `SCHEDULER_ENABLED=false`).
+Server berjalan di `http://localhost:3000` dan scheduler maintenance aktif (dapat dimatikan dengan `SCHEDULER_ENABLED=false`). Secara default `HOST=127.0.0.1`, jadi server hanya dapat diakses dari komputer ini; isi `HOST=0.0.0.0` hanya bila memang ingin membuka akses LAN (lihat bagian Keamanan).
 
 ### 4. Buka dashboard
 
@@ -303,8 +305,9 @@ Prasyarat: proyek harus berstatus `completed`/`maintenance` (lulus pengujian) da
 - **Frekuensi**: `hourly`, `daily`, `weekly`, `monthly`, `manual`.
 - Scheduler berjalan di server (`src/server.js`) dan menjalankan tugas yang `next_run_at`-nya jatuh tempo; setelah selesai, `next_run_at` dihitung ulang. Tugas `manual` tidak dijadwalkan otomatis.
 - Setiap eksekusi membuat baris di `maintenance_logs` (dengan detail pemeriksaan) dan laporan final di `project_reports` (`report_type=maintenance`).
-- **Backup** (`backup` atau `full_check` dengan `config.include_backup=true`): memakai `mysqldump` bila tersedia (`MYSQLDUMP_PATH` atau deteksi otomatis Laragon/XAMPP), fallback ke dump SQL JavaScript. File disimpan di folder `backups/` (atau `BACKUP_DIR`).
+- **Backup** (`backup` atau `full_check` dengan `config.include_backup=true`): memakai `mysqldump` bila tersedia (`MYSQLDUMP_PATH` atau deteksi otomatis Laragon/XAMPP), fallback ke dump SQL JavaScript. File disimpan di folder `backups/` (atau `BACKUP_DIR`). Hanya `BACKUP_RETENTION` file backup terbaru yang disimpan (default 10); file lebih lama dihapus otomatis.
 - `full_check` menjalankan health check HTTP ke `config.check_url` / `live_url` / `staging_url` / `<APP_BASE_URL>/preview/<slug>/`, performance check, database check, API check ke `<APP_BASE_URL>/api/health`, dan backup opsional. `health_check`/`api_check` memerlukan server benar-benar dapat dijangkau dari proses server.
+- **Perlindungan SSRF**: URL `check_url`/`api_url` divalidasi sebelum dihubungi. Hanya `http/https` tanpa kredensial; alamat loopback/privat/link-local/metadata cloud (`127.0.0.1`, `10.x`, `172.16-31.x`, `192.168.x`, `169.254.169.254`, `::1`, dll.) dan hostname yang me-resolve ke IP tersebut ditolak; redirect tidak diikuti (`maxRedirects: 0`). Origin aplikasi sendiri (`APP_BASE_URL`) tetap diizinkan untuk health check internal.
 - `bug_fix` dan `config.auto_fix=true` memerlukan `OPENAI_API_KEY`; tanpa itu pemeriksaan dilaporkan gagal/dilewati secara jujur.
 
 Contoh config tugas: `{"max_response_ms": 2000, "include_backup": true, "auto_fix": false, "notify_client": false, "check_url": "", "api_url": "", "issue": ""}`.
@@ -316,7 +319,8 @@ Contoh config tugas: `{"max_response_ms": 2000, "include_backup": true, "auto_fi
 - **Client Support Agent** (`src/agents/clientSupportAgent.js`): memahami kebutuhan dulu, mengklasifikasikan pesan, mencatat permintaan ke `project_requests` (tidak untuk sapaan murni/ucapan terima kasih), membalas dalam bahasa Indonesia, dan memicu auto-build untuk `new_project` lewat `autoProjectService`.
 - **Developer Agent** (`src/agents/developerAgent.js`): build & fix di background (map `activeJobs`, satu proses per proyek), memakai tool dari `src/tools/projectTools.js`, selalu menjalankan verifikasi test final, membuat laporan, dan mengirim update ke client (dry-run bila WA belum aktif). Deployment production hanya disiapkan, tidak dijalankan.
 - **Tool developer** (`CLIENT_TOOLS` / `CODING_TOOLS` di `src/agents/prompts.js`): list/baca/tulis/edit file, jalankan test, buat permintaan & laporan, siapkan deployment, publish GitHub (jika token ada).
-- **Sandbox file**: semua path relatif divalidasi dan wajib berada di dalam folder proyek (`<PROJECTS_DIR>/<slug>/`, default `Documents/AI Web Developer Projects/<slug>/`); path absolut, `..`, `.git`, dan `node_modules` ditolak. Kode proyek yang dijalankan lewat test runner tidak menerima kredensial dari `.env`.
+- **Sandbox file**: semua path relatif divalidasi dan wajib berada di dalam folder proyek (`<PROJECTS_DIR>/<slug>/`, default `Documents/AI Web Developer Projects/<slug>/`); path absolut, `..`, `.git`, `node_modules`, symlink/junction ditolak.
+- **Sandbox test runner**: hanya file test berpola `*.test.js` / `test*.js` / `test.js` di folder proyek (tanpa mengikuti symlink, maks. 50 file) yang dijalankan lewat daftar eksplisit `node --test`; timeout dibatasi `SANDBOX_COMMAND_TIMEOUT_MS` (default 30 detik); environment disaring (tanpa kredensial `.env`), `TEMP/TMP/HOME/USERPROFILE` diarahkan ke folder sementara per-run; dapat dinonaktifkan total dengan `SANDBOX_TEST_EXECUTION_ENABLED=false`. Catatan: ini bukan container/OS sandbox; untuk mengeksekusi kode proyek yang tidak tepercaya, tetap gunakan VM/container terpisah.
 - **Persetujuan deployment**: production hanya boleh setelah admin menyetujui (lihat alur di atas).
 - **Soft delete**: hapus client = status `inactive`; hapus proyek = status `cancelled` (data & file tetap tersimpan). Hapus percakapan/permintaan/tugas/laporan tersedia eksplisit di dashboard dengan konfirmasi.
 - **Audit**: semua pemanggilan tool, build/fix, deployment, maintenance, webhook, dan pesan tercatat di `ai_activity_logs` (input/output JSON, status, durasi).
@@ -378,7 +382,7 @@ ai-web-developer/
 │   ├── app.js                 # Express app (helmet, cors, rawBody, static /admin, preview, API, error handler)
 │   ├── server.js              # Entry point: listen, start/stop scheduler, graceful shutdown
 │   ├── config/                # env.js, database.js
-│   ├── middleware/            # adminAuth.js, errorHandler.js
+│   ├── middleware/            # adminAuth.js, errorHandler.js, rateLimit.js, notFound.js
 │   ├── routes/                # index, admin, whatsapp, preview, health
 │   ├── controllers/           # health, client, conversation, project, projectRequest, maintenance, activity, whatsapp, preview, dashboard
 │   ├── services/              # client, conversation, projectRequest, project, projectFile, report, dashboard,
@@ -386,9 +390,10 @@ ai-web-developer/
 │   │                          # openai, github, deployment, autoProjectService (auto-create + start build dari chat)
 │   ├── tools/projectTools.js  # Tool file & test runner (sandbox) + executor dengan audit log
 │   ├── agents/                # prompts.js, localProjectBuilder.js, clientSupportAgent.js, developerAgent.js
-│   ├── utils/                 # errors.js, helpers.js
+│   ├── utils/                 # errors.js, helpers.js, outboundUrl.js (validasi URL/anti-SSRF)
 │   └── scripts/               # setup-database.js, check-database.js
-└── tests/                     # health, adminAuth, tools, whatsapp, whatsappWeb, agentFlow, autoBuildFlow (+ support/helpers.js)
+└── tests/                     # health, adminAuth, tools, whatsapp, whatsappWeb, agentFlow, autoBuildFlow,
+                               # securityHardening, webhookFailClosed, webhookUnsignedOptIn (+ support/helpers.js)
 ```
 
 > Catatan: pada pemakaian normal, folder proyek tidak lagi disimpan di `ai-web-developer/projects/`, melainkan di `Documents/AI Web Developer Projects/<slug>/` (atau sesuai `PROJECTS_DIR` di `.env`). Folder `projects/` di aplikasi hanya dipakai saat test.
@@ -402,10 +407,12 @@ Publik:
 | Method | Path | Keterangan |
 | --- | --- | --- |
 | GET | `/` | Informasi service |
-| GET | `/api/health` | Status service + database |
-| GET/POST | `/api/webhooks/whatsapp` | Verifikasi & penerimaan webhook Meta |
+| GET | `/api/health` | Status service + database (output minimal: tanpa environment, uptime, latency, atau detail error) |
+| GET/POST | `/api/webhooks/whatsapp` | Verifikasi & penerimaan webhook Meta (POST wajib signature `X-Hub-Signature-256`; tanpa `WHATSAPP_APP_SECRET` ditolak 503) |
 | GET | `/preview/:slug/` | Pratinjau publik website proyek |
-| POST | `/api/preview/:slug/contact` | Formulir kontak website (tercatat sebagai request `website`) |
+| POST | `/api/preview/:slug/contact` | Formulir kontak website (tercatat sebagai request `website`; dibatasi rate limit) |
+
+Semua endpoint `/api/*` dikenai rate limit global; endpoint admin, webhook, dan formulir kontak memiliki limiter tambahan (respons `429` JSON `{ success:false, error:{ code:429, message } }`). Lihat tabel di bagian **Keamanan**.
 
 Admin (wajib header `x-admin-key: <ADMIN_API_KEY>` atau `Authorization: Bearer <ADMIN_API_KEY>`):
 
@@ -431,19 +438,24 @@ Lihat `.env.example` untuk daftar lengkap. Variabel penting:
 | Variabel | Keterangan |
 | --- | --- |
 | `ADMIN_API_KEY` | Wajib; kunci login dashboard & header admin |
+| `HOST` | Alamat bind server: `127.0.0.1` (default, hanya lokal) atau `0.0.0.0` (terbuka ke LAN; wajib firewall/VPN/TLS) |
+| `PORT` | Port HTTP server (default 3000) |
 | `APP_BASE_URL` | Basis URL untuk preview dan maintenance HTTP check (mis. `http://localhost:3000` atau domain publik) |
-| `DB_*` | Koneksi MySQL |
+| `CORS_ORIGIN` | Daftar origin eksplisit dipisah koma; kosong/`*` = same-origin saja (tanpa header CORS lintas origin) |
+| `TRUST_PROXY` | `true` hanya bila di belakang reverse proxy tepercaya (HTTPS/Nginx) |
+| `DB_*` | Koneksi MySQL (`DB_USER` disarankan user terbatas DML; `DB_ADMIN_USER`/`DB_ADMIN_PASSWORD` opsional khusus `db:setup`) |
 | `PROJECTS_DIR` | Folder penyimpanan file proyek. Kosong = `Documents/AI Web Developer Projects` di komputer user; bisa diisi path absolut/relatif. Saat test selalu memakai `projects/` lokal |
 | `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_MAX_ITERATIONS`, `AI_DEMO_MODE` | Mode OpenAI / lokal |
 | `AUTO_BUILD_FROM_CHAT` | `true` (default) = permintaan `new_project` dari chat otomatis dibuatkan proyek & dibangun di background; `false` = alur manual "Jadikan Proyek" |
-| `WHATSAPP_*` | Cloud API (token, phone number ID, verify token, app secret, dry-run) — jalur resmi Meta |
+| `WHATSAPP_*` | Cloud API (token, phone number ID, verify token, app secret, dry-run) — jalur resmi Meta. `WHATSAPP_APP_SECRET` wajib untuk webhook asli; `WHATSAPP_ALLOW_UNSIGNED_WEBHOOK=true` hanya untuk lokal/test (tidak berlaku di production) |
 | `WHATSAPP_WEB_ENABLED`, `WHATSAPP_WEB_AUTH_DIR`, `WHATSAPP_WEB_RECONNECT_BASE_MS` | Bot QR WhatsApp Web/Baileys: aktif/nonaktif (kosong = otomatis aktif bila Cloud API kosong), folder sesi login, jeda reconnect |
 | `WHATSAPP_WEB_TYPING_ENABLED`, `WHATSAPP_WEB_TYPING_MS_PER_CHAR`, `WHATSAPP_WEB_TYPING_MIN_MS`, `WHATSAPP_WEB_TYPING_MAX_MS` | Efek "sedang mengetik" Bot QR: aktif/nonaktif, ms per karakter, batas jeda minimum & maksimum |
 | `BOT_TIMEZONE`, `BOT_OPERATING_HOURS_ENABLED`, `BOT_ACTIVE_START`, `BOT_ACTIVE_END` | Jam operasional bot: zona waktu IANA (default `Asia/Jakarta`), aktif/nonaktif gate, jam mulai/selesai format `HH:MM` 24 jam (`24:00` valid untuk jam selesai); default `20:00`-`24:00` |
 | `GITHUB_*` | Token, owner, default private/branch, auto push |
 | `SCHEDULER_ENABLED`, `SCHEDULER_INTERVAL_MS` | Scheduler maintenance |
-| `BACKUP_DIR`, `MYSQLDUMP_PATH` | Lokasi backup & path mysqldump |
-| `SANDBOX_COMMAND_TIMEOUT_MS` | Timeout test runner proyek (default 30000 ms) |
+| `BACKUP_DIR`, `MYSQLDUMP_PATH`, `BACKUP_RETENTION` | Lokasi backup, path mysqldump, jumlah file backup terbaru yang disimpan (default 10) |
+| `SANDBOX_COMMAND_TIMEOUT_MS`, `SANDBOX_TEST_EXECUTION_ENABLED` | Timeout test runner proyek (default 30000 ms) dan sakelar eksekusi test proyek (default `true`; `false` = blokir) |
+| `RATE_LIMIT_ENABLED`, `RATE_LIMIT_API_MAX`, `RATE_LIMIT_ADMIN_MAX`, `RATE_LIMIT_CONTACT_MAX`, `RATE_LIMIT_WEBHOOK_MAX` | Sakelar dan batas rate limit (default: API 1200/15 menit, admin gagal 20/15 menit, kontak 10/10 menit, webhook 120/menit) |
 
 ---
 
@@ -451,7 +463,9 @@ Lihat `.env.example` untuk daftar lengkap. Variabel penting:
 
 - **`npm run db:setup` gagal konek** — pastikan MySQL berjalan dan `DB_HOST/DB_PORT/DB_USER/DB_PASSWORD` di `.env` benar.
 - **Build selesai tetapi status `on_hold`** — pengujian proyek tidak lulus; buka laporan proyek untuk melihat detail kegagalan.
-- **Maintenance `health_check`/`api_check` gagal** — server belum berjalan di `APP_BASE_URL` atau URL tidak dapat dijangkau. `database_check` dan `backup` tetap dapat diuji tanpa server.
+- **Maintenance `health_check`/`api_check` gagal** — server belum berjalan di `APP_BASE_URL` atau URL tidak dapat dijangkau. `database_check` dan `backup` tetap dapat diuji tanpa server. Jika pesannya `URL tujuan ditolak`, URL memakai host privat/loopback/metadata atau bukan http/https; gunakan domain publik atau origin aplikasi sendiri.
+- **Webhook WhatsApp dibalas 503** — `WHATSAPP_APP_SECRET` kosong (fail-closed). Isi app secret dari Meta App Dashboard, atau untuk lokal/test set `WHATSAPP_ALLOW_UNSIGNED_WEBHOOK=true` di `.env` lalu restart server. Webhook dengan signature salah/tanpa signature dibalas 401.
+- **`npm run db:setup` gagal "Access denied"** — user runtime `aiwd_app` memang hanya punya hak DML. Jalankan dengan `DB_ADMIN_USER`/`DB_ADMIN_PASSWORD` (mis. `root`) atau user yang berhak DDL.
 - **Backup memakai metode `javascript`** — `mysqldump` tidak ditemukan; isi `MYSQLDUMP_PATH` bila ingin memakai `mysqldump`.
 - **Tidak ada balasan nyata ke WhatsApp** — cek `GET /api/whatsapp/status`. Jika `transport: "dry_run"`, belum ada transport aktif: buka **Simulator WA** lalu scan QR di panel **Bot WhatsApp** (pastikan `WHATSAPP_WEB_ENABLED=true`), atau isi kredensial Cloud API + `WHATSAPP_DRY_RUN=false`. Pesan tetap tersimpan dan terlihat di dashboard.
 - **Bot tidak membalas padahal bot QR terhubung** — cek jam operasional di `GET /api/whatsapp/status` (`operating_hours.is_open`) atau panel **Bot WhatsApp** di dashboard. Di luar jam operasional (default 20.00–24.00 WIB) pesan memang hanya disimpan. Ubah `BOT_ACTIVE_START`/`BOT_ACTIVE_END`/`BOT_TIMEZONE` di `.env` lalu restart server, atau set `BOT_OPERATING_HOURS_ENABLED=false` untuk aktif 24 jam. Pastikan juga `ai_activity_logs` tidak mencatat `outside_operating_hours`.
@@ -465,7 +479,42 @@ Lihat `.env.example` untuk daftar lengkap. Variabel penting:
 
 ## Keamanan
 
-- Jangan pernah membagikan atau meng-commit `.env` dan folder `auth_info_baileys/` (sudah ada di `.gitignore`); keduanya berisi kredensial.
+Sistem menerapkan hardening berlapis (Fase 1–4). Jangan pernah membagikan atau meng-commit `.env` dan folder `auth_info_baileys/` (sudah ada di `.gitignore`); keduanya berisi kredensial.
+
+### Kontrol yang aktif
+
+- **Database**: MySQL hanya listen di `127.0.0.1` (`bind-address=127.0.0.1` dan `mysqlx-bind-address=127.0.0.1` di `my.ini`). Aplikasi memakai user khusus `aiwd_app` dengan password acak 29 karakter dan hak **hanya** `SELECT, INSERT, UPDATE, DELETE` pada `ai_web_developer.*` (tanpa akses database lain, tanpa DDL/admin). Semua query aplikasi memakai prepared statement (`mysql2` `execute`).
+- **Binding & CORS**: server default `HOST=127.0.0.1` (hanya lokal). `CORS_ORIGIN` kosong/`*` berarti tidak ada header CORS lintas origin (same-origin saja); wildcard tidak diizinkan. Backend tidak memakai cookie/sesi browser sehingga CSRF berbasis cookie tidak berlaku; kunci admin dikirim lewat header `x-admin-key`/`Authorization: Bearer` dan semua request yang mengubah data wajib lewat API (tanpa endpoint form publik selain kontak preview).
+- **Header & CSP**: `helmet` mengaktifkan CSP (`default-src 'self'`, tanpa `upgrade-insecure-requests` di non-production), `X-Content-Type-Options: nosniff`, `X-Frame-Options`/`frame-ancestors` (anti-clickjacking), `Referrer-Policy`, `Cross-Origin-Resource-Policy`, tanpa `X-Powered-By`. Dashboard `/admin/` dikirim dengan `Cache-Control: no-store` dan `X-Robots-Tag: noindex, nofollow`; preview publik menyajikan file dengan `dotfiles: deny` dan validasi slug.
+- **Rate limit** (`express-rate-limit`, header `RateLimit-*` standar, respons 429 JSON):
+
+  | Limiter | Cakupan | Default |
+  | --- | --- | --- |
+  | Global API | semua `/api/*` | 1200 request / 15 menit / IP |
+  | Auth admin | request admin yang **gagal** (key salah) | 20 kegagalan / 15 menit / IP |
+  | Formulir kontak preview | `POST /api/preview/:slug/contact` | 10 / 10 menit / IP |
+  | Webhook WhatsApp POST | `POST /api/webhooks/whatsapp` | 120 / menit / IP |
+
+  Dapat diatur lewat `RATE_LIMIT_*` atau dimatikan dengan `RATE_LIMIT_ENABLED=false` (tidak disarankan).
+- **Webhook WhatsApp fail-closed**: bila `WHATSAPP_APP_SECRET` terisi, `X-Hub-Signature-256` diverifikasi (HMAC-SHA256 atas body mentah, perbandingan timing-safe). Bila kosong, POST ditolak 503 dan tidak memproses payload (kecuali `WHATSAPP_ALLOW_UNSIGNED_WEBHOOK=true` khusus non-production). Error internal webhook hanya dicatat di log server; klien menerima pesan generik.
+- **SSRF (maintenance HTTP/API check)**: URL wajib `http/https` tanpa kredensial; hostname di-resolve dan ditolak bila mengarah ke loopback/privat/link-local/metadata cloud/multicast/dokumentasi atau IPv4-mapped IPv6 privat; redirect tidak diikuti; origin `APP_BASE_URL` sendiri tetap diizinkan.
+- **Eksekusi test proyek (`run_project_tests`)**: hanya file test di folder proyek (pola `*.test.js`, `test*.js`, `test.js`; tanpa symlink; maks. 50 file) yang dijalankan dengan daftar eksplisit `node --test`, `cwd` folder proyek, timeout `SANDBOX_COMMAND_TIMEOUT_MS` (30 detik), environment bersih tanpa kredensial, `HOME/TEMP/TMP/USERPROFILE` diarahkan ke folder sementara per-run. Dapat diblokir dengan `SANDBOX_TEST_EXECUTION_ENABLED=false`.
+- **Least privilege & minimisasi informasi**: `/api/health` publik hanya mengembalikan `status`, `service`, `timestamp`, dan status koneksi database (tanpa environment, uptime, latency, atau pesan error). Pesan error global tidak membocorkan stack trace di production.
+- **Backup**: `BACKUP_RETENTION` (default 10) menghapus file backup `.sql` lama otomatis. Akses folder `backups/` tetap dibatasi di level OS.
+- **Audit otomatis**: perubahan kode/konfigurasi diverifikasi dengan `npm test` (94 test, termasuk `securityHardening.test.js`, `webhookFailClosed.test.js`, `webhookUnsignedOptIn.test.js`, `adminAuth.test.js`) dan `npm audit --omit=dev`.
+
+### Checklist sebelum production
+
+- Ganti `ADMIN_API_KEY` dan `WHATSAPP_VERIFY_TOKEN` dengan nilai acak panjang; isi `WHATSAPP_APP_SECRET`; jangan aktifkan `WHATSAPP_ALLOW_UNSIGNED_WEBHOOK` di production.
+- Jalankan di belakang HTTPS/reverse proxy tepercaya (`TRUST_PROXY=true`), set `CORS_ORIGIN` ke origin eksplisit bila dashboard dipisah domain, dan pertahankan `HOST=127.0.0.1` bila tidak perlu akses LAN.
+- Jangan buka port MySQL (3306/33060) ke jaringan; tetap `bind-address=127.0.0.1`.
+- Batasi izin NTFS folder `backups/`, `auth_info_baileys/`, dan file `.env` hanya untuk akun yang menjalankan server; simpan salinan backup terenkripsi di lokasi terpisah bila perlu.
 - Bot QR memakai API tidak resmi WhatsApp Web; gunakan nomor khusus dan pahami risiko pembatasan akun. Untuk kebutuhan production, pilih WhatsApp Cloud API resmi.
-- Ganti `ADMIN_API_KEY` dan `WHATSAPP_VERIFY_TOKEN` sebelum dipakai di lingkungan nyata.
-- Untuk production: jalankan di belakang HTTPS/reverse proxy, set `CORS_ORIGIN` ke domain tertentu, aktifkan `WHATSAPP_APP_SECRET`, dan batasi akses folder backup.
+- Eksekusi test proyek bukan container/OS sandbox. Untuk mengeksekusi kode proyek yang tidak sepenuhnya tepercaya, set `SANDBOX_TEST_EXECUTION_ENABLED=false` atau jalankan di VM/container terisolasi.
+
+### Sisa risiko yang diketahui
+
+- Dashboard dan API admin belum memakai sesi/cookie atau 2FA; autentikasi hanya kunci admin statis di header (cocok untuk lokal/satu admin, pertimbangkan SSO/2FA bila dibuka ke internet).
+- `run_project_tests` menjalankan kode proyek di proses anak pada mesin yang sama tanpa container/OS sandbox; kode proyek tepercaya tetap bisa mengakses file yang diizinkan OS untuk akun server (environment disaring, tetapi bukan batas OS).
+- Belum ada enkripsi at-rest untuk backup dan database lokal; lindungi dengan izin folder dan enkripsi disk/backup.
+- Akses dari laptop kedua belum dikonfigurasi; bila nanti dibutuhkan, gunakan VPN/WireGuard atau reverse proxy HTTPS + firewall yang dibatasi subnet, jangan membuka `0.0.0.0` langsung tanpa TLS.

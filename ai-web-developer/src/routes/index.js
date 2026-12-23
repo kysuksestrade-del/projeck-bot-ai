@@ -4,6 +4,7 @@ import adminRoutes from './admin.routes.js';
 import whatsappRoutes from './whatsapp.routes.js';
 import previewRoutes from './preview.routes.js';
 import requireAdmin from '../middleware/adminAuth.js';
+import { adminAuthLimiter } from '../middleware/rateLimit.js';
 
 const router = Router();
 
@@ -26,7 +27,7 @@ const adminPrefixes = [
   '/project-files',
 ];
 for (const prefix of adminPrefixes) {
-  router.use(prefix, requireAdmin);
+  router.use(prefix, adminAuthLimiter, requireAdmin);
 }
 router.use('/', adminRoutes);
 

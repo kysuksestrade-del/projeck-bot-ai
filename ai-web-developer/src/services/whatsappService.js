@@ -69,7 +69,8 @@ export function getWhatsAppTransportStatus() {
 }
 
 export function verifyWebhookSignature(rawBody, signatureHeader) {
-  if (!config.whatsapp.appSecret) return true;
+  // Fail-closed: tanpa APP_SECRET, signature tidak bisa diverifikasi.
+  if (!config.whatsapp.appSecret) return false;
   if (!rawBody || !signatureHeader || typeof signatureHeader !== 'string') return false;
 
   const expected = `sha256=${crypto.createHmac('sha256', config.whatsapp.appSecret).update(rawBody).digest('hex')}`;

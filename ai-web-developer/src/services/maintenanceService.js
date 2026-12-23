@@ -2,6 +2,7 @@ import axios from 'axios';
 import config from '../config/env.js';
 import { pingDatabase, query } from '../config/database.js';
 import { badRequest, notFound } from '../utils/errors.js';
+import { validateOutboundUrl } from '../utils/outboundUrl.js';
 import {
   parseJson,
   parsePagination,
@@ -266,9 +267,20 @@ export async function listLogs(filters = {}) {
 async function httpCheck(url) {
   const startedAt = Date.now();
   try {
+    await validateOutboundUrl(url);
+  } catch (error) {
+    return {
+      ok: false,
+      status: null,
+      response_time_ms: Date.now() - startedAt,
+      error: `URL tujuan ditolak: ${error.message}`,
+    };
+  }
+  try {
     const response = await axios.get(url, {
       timeout: 10000,
-      maxRedirects: 3,
+      // Redirect tidak diikuti agar tidak bisa dipakai memantul ke alamat internal.
+      maxRedirects: 0,
       validateStatus: () => true,
       headers: { 'User-Agent': 'AIWD-Maintenance/1.0' },
     });
@@ -291,8 +303,20 @@ async function httpCheck(url) {
 async function apiCheck(url) {
   const startedAt = Date.now();
   try {
+    await validateOutboundUrl(url);
+  } catch (error) {
+    return {
+      ok: false,
+      status: null,
+      api_status: null,
+      response_time_ms: Date.now() - startedAt,
+      error: `URL tujuan ditolak: ${error.message}`,
+    };
+  }
+  try {
     const response = await axios.get(url, {
       timeout: 10000,
+      maxRedirects: 0,
       validateStatus: () => true,
       headers: { 'User-Agent': 'AIWD-Maintenance/1.0', Accept: 'application/json' },
     });

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import config from '../config/env.js';
@@ -12,6 +13,7 @@ import { getProjectAbsolutePath } from '../utils/projectPaths.js';
 const IGNORED_DIRS = new Set(['node_modules', '.git']);
 const MAX_READ_CHARS = 80000;
 const MAX_WRITE_CHARS = 400000;
+const MAX_TEST_FILES = 50;
 const TEST_FILE_PATTERN = /(^test-.*\.(m?js|cjs)$)|(^test\.(m?js|cjs)$)|(\.test\.(m?js|cjs)$)/i;
 
 export function stripAnsi(text) {
@@ -184,10 +186,15 @@ async function findTestFiles(projectRoot) {
     }
     for (const entry of entries) {
       if (IGNORED_DIRS.has(entry.name)) continue;
+      // Jangan pernah mengikuti symlink/junction di dalam folder proyek.
+      if (entry.isSymbolicLink()) continue;
       const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
       const absolute = path.join(currentDir, entry.name);
       if (entry.isDirectory()) await walk(absolute, relative);
-      else if (entry.isFile() && TEST_FILE_PATTERN.test(entry.name)) found.push(relative);
+      else if (entry.isFile() && TEST_FILE_PATTERN.test(entry.name)) {
+        found.push(relative);
+        if (found.length > MAX_TEST_FILES) return;
+      }
     }
   }
 
@@ -195,15 +202,19 @@ async function findTestFiles(projectRoot) {
   return found;
 }
 
-function createSandboxEnv() {
+function createSandboxEnv(tempDir) {
   // Hanya variabel aman yang diteruskan; kredensial (.env, API key) tidak pernah bocor ke kode proyek.
+  // HOME/USERPROFILE/TEMP diarahkan ke folder sementara per-run agar tidak memakai profil pengguna.
   const env = {
     NODE_ENV: 'test',
     PATH: process.env.PATH ?? '',
     SYSTEMROOT: process.env.SYSTEMROOT ?? process.env.SystemRoot ?? '',
-    TEMP: process.env.TEMP ?? process.env.TMP ?? '',
-    TMP: process.env.TMP ?? process.env.TEMP ?? '',
+    TEMP: tempDir,
+    TMP: tempDir,
+    HOME: tempDir,
+    USERPROFILE: tempDir,
     COMSPEC: process.env.COMSPEC ?? '',
+    NO_COLOR: '1',
   };
   for (const key of Object.keys(env)) {
     if (!env[key]) delete env[key];
@@ -225,47 +236,67 @@ function parseTapSummary(output) {
 
 export async function runProjectTests(project) {
   const projectRoot = getProjectRoot(project);
+  const failedResult = (stderr, extra = {}) => ({
+    passed: false,
+    exitCode: null,
+    tests: 0,
+    passedCount: 0,
+    failedCount: 0,
+    durationMs: 0,
+    testFiles: [],
+    stdout: '',
+    stderr,
+    ...extra,
+  });
+
+  if (!config.sandbox.testExecutionEnabled) {
+    return failedResult(
+      'Eksekusi pengujian proyek dinonaktifkan oleh konfigurasi (SANDBOX_TEST_EXECUTION_ENABLED=false).',
+    );
+  }
+
   const testFiles = await findTestFiles(projectRoot);
   if (!testFiles.length) {
-    return {
-      passed: false,
-      exitCode: null,
-      tests: 0,
-      passedCount: 0,
-      failedCount: 0,
-      durationMs: 0,
-      testFiles: [],
-      stdout: '',
-      stderr: 'Belum ada file pengujian (contoh: tests/project.test.js).',
-    };
+    return failedResult('Belum ada file pengujian (contoh: tests/project.test.js).');
+  }
+  if (testFiles.length > MAX_TEST_FILES) {
+    return failedResult(`Terlalu banyak file pengujian (${testFiles.length}); maksimal ${MAX_TEST_FILES} file.`);
   }
 
   const timeoutMs = config.sandbox.commandTimeoutMs;
   const startedAt = Date.now();
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'aiwd-tests-'));
+  let run;
+  try {
+    // Daftar file eksplisit (bukan auto-discovery) agar hanya file test di folder proyek yang dijalankan.
+    const args = ['--test', '--test-reporter=tap', ...testFiles.map((file) => `./${file}`)];
+    run = await new Promise((resolve) => {
+      execFile(
+        process.execPath,
+        args,
+        {
+          cwd: projectRoot,
+          env: createSandboxEnv(tempRoot),
+          timeout: timeoutMs,
+          maxBuffer: 2 * 1024 * 1024,
+          windowsHide: true,
+        },
+        (error, out, err) => {
+          resolve({
+            stdout: stripAnsi(out),
+            stderr: stripAnsi(err),
+            exitCode: error ? (typeof error.code === 'number' ? error.code : 1) : 0,
+            timedOut: Boolean(error?.killed),
+            spawnError: error && error.code === 'ENOENT' ? error.message : null,
+          });
+        },
+      );
+    });
+  } finally {
+    await fs.rm(tempRoot, { recursive: true, force: true }).catch(() => {});
+  }
 
-  const { stdout, stderr, exitCode, timedOut, spawnError } = await new Promise((resolve) => {
-    execFile(
-      process.execPath,
-      ['--test', '--test-reporter=tap'],
-      {
-        cwd: projectRoot,
-        env: createSandboxEnv(),
-        timeout: timeoutMs,
-        maxBuffer: 2 * 1024 * 1024,
-        windowsHide: true,
-      },
-      (error, out, err) => {
-        resolve({
-          stdout: stripAnsi(out),
-          stderr: stripAnsi(err),
-          exitCode: error ? (typeof error.code === 'number' ? error.code : 1) : 0,
-          timedOut: Boolean(error?.killed),
-          spawnError: error && error.code === 'ENOENT' ? error.message : null,
-        });
-      },
-    );
-  });
-
+  const { stdout, stderr, exitCode, timedOut, spawnError } = run;
   const summary = parseTapSummary(stdout);
   const tests = summary.tests ?? 0;
   const passedCount = summary.passed ?? 0;

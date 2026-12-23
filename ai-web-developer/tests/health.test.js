@@ -37,10 +37,13 @@ describe('API foundation', () => {
     assert.equal(response.status, 200);
     assert.equal(response.body.success, true);
     assert.equal(response.body.data.status, 'ok');
-    assert.equal(response.body.data.environment, 'test');
     assert.equal(response.body.data.database.status, 'connected');
-    assert.equal(typeof response.body.data.database.responseTimeMs, 'number');
-    assert.ok(response.body.data.uptimeSeconds >= 0);
+    assert.equal(typeof response.body.data.timestamp, 'string');
+    // Output publik diminimalkan: detail internal tidak boleh bocor.
+    assert.equal(response.body.data.environment, undefined);
+    assert.equal(response.body.data.uptimeSeconds, undefined);
+    assert.equal(response.body.data.database.responseTimeMs, undefined);
+    assert.equal(response.body.data.database.error, undefined);
   });
 
   test('endpoint tidak dikenal mengembalikan 404 JSON', async () => {

@@ -47,6 +47,15 @@ export async function receiveWebhook(req, res) {
     if (!valid) {
       return res.status(401).json({ success: false, error: { code: 401, message: 'Signature webhook tidak valid.' } });
     }
+  } else if (!config.whatsapp.allowUnsignedWebhook) {
+    // Fail-closed: tanpa APP_SECRET, webhook publik tidak boleh memproses payload apa pun.
+    return res.status(503).json({
+      success: false,
+      error: {
+        code: 503,
+        message: 'Webhook WhatsApp belum dikonfigurasi (WHATSAPP_APP_SECRET kosong).',
+      },
+    });
   }
 
   const payload = req.body && typeof req.body === 'object' ? req.body : {};
@@ -54,9 +63,9 @@ export async function receiveWebhook(req, res) {
     const result = await handleIncomingPayload(payload);
     return res.status(200).json({ success: true, received: true, data: result });
   } catch (error) {
-    // Tetap balas 200 agar Meta tidak mengulang tanpa henti, tetapi catat error dengan jelas.
+    // Balas 200 agar Meta tidak mengulang tanpa henti; detail error hanya dicatat di log server.
     console.error(`[whatsapp] Gagal memproses webhook: ${error.message}`);
-    return res.status(200).json({ success: false, received: true, error: error.message });
+    return res.status(200).json({ success: false, received: true, error: { code: 500, message: 'Pesan gagal diproses.' } });
   }
 }
 

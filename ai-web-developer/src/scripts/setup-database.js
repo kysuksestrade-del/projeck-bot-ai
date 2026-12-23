@@ -8,11 +8,15 @@ function quoteIdentifier(name) {
 }
 
 async function main() {
+  // db:setup butuh hak DDL (CREATE/ALTER). Jika DB_USER runtime dibatasi DML saja,
+  // isi DB_ADMIN_USER/DB_ADMIN_PASSWORD (mis. root) khusus untuk perintah ini.
+  const adminUser = config.db.adminUser || config.db.user;
+  const adminPassword = config.db.adminUser ? config.db.adminPassword : config.db.password;
   const connectionOptions = {
     host: config.db.host,
     port: config.db.port,
-    user: config.db.user,
-    password: config.db.password,
+    user: adminUser,
+    password: adminPassword,
     charset: 'utf8mb4',
     timezone: 'Z',
   };
@@ -69,6 +73,10 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error(`[db:setup] Gagal: ${error.message}`);
+  const hint =
+    error.errno === 1044 || error.errno === 1142
+      ? ' (user DB_USER tidak punya hak admin; jalankan dengan DB_ADMIN_USER=root DB_ADMIN_PASSWORD=... atau user berhak DDL)'
+      : '';
+  console.error(`[db:setup] Gagal: ${error.message}${hint}`);
   process.exitCode = 1;
 });

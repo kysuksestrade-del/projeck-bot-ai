@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import requireAdmin from '../middleware/adminAuth.js';
+import { adminAuthLimiter, webhookLimiter } from '../middleware/rateLimit.js';
 import {
   getWhatsAppStatus,
   logoutWebBot,
@@ -14,12 +15,12 @@ import {
 const router = Router();
 
 router.get('/webhooks/whatsapp', verifyWebhook);
-router.post('/webhooks/whatsapp', receiveWebhook);
-router.post('/simulator/whatsapp', requireAdmin, simulate);
-router.get('/whatsapp/status', requireAdmin, getWhatsAppStatus);
+router.post('/webhooks/whatsapp', webhookLimiter, receiveWebhook);
+router.post('/simulator/whatsapp', adminAuthLimiter, requireAdmin, simulate);
+router.get('/whatsapp/status', adminAuthLimiter, requireAdmin, getWhatsAppStatus);
 // Bot WhatsApp via scan QR (WhatsApp Web/Baileys) — khusus admin.
-router.post('/whatsapp/web/start', requireAdmin, startWebBot);
-router.post('/whatsapp/web/restart', requireAdmin, restartWebBot);
-router.post('/whatsapp/web/logout', requireAdmin, logoutWebBot);
+router.post('/whatsapp/web/start', adminAuthLimiter, requireAdmin, startWebBot);
+router.post('/whatsapp/web/restart', adminAuthLimiter, requireAdmin, restartWebBot);
+router.post('/whatsapp/web/logout', adminAuthLimiter, requireAdmin, logoutWebBot);
 
 export default router;

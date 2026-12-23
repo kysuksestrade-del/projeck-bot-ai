@@ -127,9 +127,32 @@ async function dumpDatabaseWithJavaScript(targetFile) {
   return { tableCount: tables.length };
 }
 
+async function pruneOldBackups() {
+  try {
+    const entries = await fs.readdir(config.backup.dir, { withFileTypes: true });
+    const prefix = `${config.db.name}_`;
+    const files = [];
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.startsWith(prefix) || !entry.name.endsWith('.sql')) continue;
+      const stat = await fs.stat(path.join(config.backup.dir, entry.name)).catch(() => null);
+      if (stat) files.push({ name: entry.name, mtimeMs: stat.mtimeMs });
+    }
+    files.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    const stale = files.slice(config.backup.retention);
+    for (const file of stale) {
+      await fs.rm(path.join(config.backup.dir, file.name), { force: true }).catch(() => {});
+    }
+    return stale.length;
+  } catch (error) {
+    console.warn(`[backup] Gagal membersihkan backup lama: ${error.message}`);
+    return 0;
+  }
+}
+
 /**
  * Membuat file backup SQL di folder backups/.
  * Prioritas: mysqldump jika tersedia; fallback ke dump SQL berbasis JavaScript.
+ * Hanya BACKUP_RETENTION file backup terbaru yang disimpan; sisanya dihapus otomatis.
  */
 export async function createBackup({ label = null } = {}) {
   const startedAt = Date.now();
@@ -159,6 +182,7 @@ export async function createBackup({ label = null } = {}) {
   }
 
   const stat = await fs.stat(targetFile);
+  const pruned = await pruneOldBackups();
   return {
     file_name: fileName,
     file_path: targetFile,
@@ -166,6 +190,8 @@ export async function createBackup({ label = null } = {}) {
     size_bytes: stat.size,
     method,
     warning,
+    retention: config.backup.retention,
+    pruned_old_backups: pruned,
     duration_ms: Date.now() - startedAt,
   };
 }
