@@ -7,6 +7,7 @@ import { runBacktest } from '../src/backtest.js';
 import { scanAllStrategies } from '../src/scanner.js';
 import { createPaperAccount, replayPaperAccount } from '../src/paperCore.js';
 import { analyzeMultiTimeframeMomentum } from '../src/momentum.js';
+import { MARKET_SYMBOLS, buildMarketRequest, parseMarketResponse } from '../src/marketFeed.js';
 
 function plain(value) {
   return JSON.parse(JSON.stringify(value));
@@ -37,6 +38,8 @@ describe('Bundle inti WebView (APK Android)', () => {
       'validateCandles', 'generateSyntheticCandles', 'parseCsvCandles', 'toCsvCandles',
       'ema', 'rsi', 'macd', 'bollinger', 'atr', 'stochastic', 'roc', 'adx', 'clamp',
       'resampleCandles', 'prepareMomentumTimeframes', 'analyzeMomentumAt', 'analyzeMultiTimeframeMomentum',
+      'MARKET_PROVIDERS', 'MARKET_SYMBOLS', 'MARKET_TIMEFRAMES', 'getMarketSymbol', 'buildMarketRequest',
+      'parseYahooChart', 'parseTwelveData', 'parseMarketResponse',
       'getStrategy', 'listStrategies', 'STRATEGY_IDS', 'calculatePositionSize', 'buildBracket',
       'runBacktest', 'createPaperAccount', 'replayPaperAccount', 'scanLatestSignal', 'scanAllStrategies',
     ]) {
@@ -73,5 +76,40 @@ describe('Bundle inti WebView (APK Android)', () => {
     assert.equal(parsed.length, 2);
     assert.equal(parsed[1].close, 1.2);
     assert.equal(core.validateCandles(parsed), true);
+  });
+
+  test('API feed pasar di bundle identik dengan modul Node', () => {
+    const core = loadBundle();
+    assert.deepEqual(plain(core.MARKET_SYMBOLS), plain(MARKET_SYMBOLS));
+    const req = { provider: 'yahoo', symbolId: 'XAUUSD', timeframeMinutes: 240 };
+    assert.deepEqual(plain(core.buildMarketRequest(req)), plain(buildMarketRequest(req)));
+    const nowMs = Date.UTC(2026, 0, 5, 1, 30, 0);
+    const payload = JSON.stringify({
+      chart: {
+        result: [{
+          meta: { symbol: 'GC=F', exchangeName: 'CMX', regularMarketPrice: 2650.5, regularMarketTime: Math.floor(nowMs / 1000) },
+          timestamp: [
+            Math.floor(Date.UTC(2026, 0, 5, 0, 0, 0) / 1000),
+            Math.floor(Date.UTC(2026, 0, 5, 0, 15, 0) / 1000),
+            Math.floor(Date.UTC(2026, 0, 5, 0, 30, 0) / 1000),
+            Math.floor(Date.UTC(2026, 0, 5, 1, 0, 0) / 1000),
+          ],
+          indicators: { quote: [{
+            open: [2600, 2610, 2620, 2630],
+            high: [2615, 2625, 2635, 2645],
+            low: [2595, 2605, 2615, 2625],
+            close: [2610, 2620, 2630, 2640],
+            volume: [0, 0, 0, 0],
+          }] },
+        }],
+        error: null,
+      },
+    });
+    const opts = { timeframeMinutes: 60, nowMs };
+    const fromBundle = core.parseMarketResponse('yahoo', payload, opts);
+    const fromNode = parseMarketResponse('yahoo', payload, opts);
+    assert.deepEqual(plain(fromBundle), plain(fromNode));
+    assert.equal(fromBundle.candles.length, 3);
+    assert.equal(core.validateCandles(fromBundle.candles), true);
   });
 });

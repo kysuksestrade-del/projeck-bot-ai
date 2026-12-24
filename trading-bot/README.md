@@ -36,6 +36,7 @@ trading-bot/
     backtest.js        Engine backtest event-driven
     scanner.js         Sinyal pada candle terakhir (untuk scan/live)
     dataCore.js        Inti data murni (validasi candle, generator sintetis, CSV) untuk CLI & WebView
+    marketFeed.js      Mapping simbol/provider + parser Yahoo Finance & Twelve Data (murni, tanpa jaringan)
     data.js            Wrapper Node untuk baca file + re-export dataCore
     paperCore.js       Inti akun paper murni (buat akun, replay bertahap) untuk CLI & WebView
     paperAccount.js    Akun paper persisten (wrapper file) + re-export paperCore
@@ -48,8 +49,8 @@ trading-bot/
     build-web.mjs      Bundler engine JS murni -> core.bundle.js untuk WebView
     make-icon.mjs      Generator ikon PNG launcher Android (tanpa dependency)
     build-apk.ps1      Build APK debug manual (aapt2, javac, d8, zipalign, apksigner)
-  android/             Proyek WebView Android offline (tanpa izin INTERNET)
-  tests/               56 test (node:test)
+  android/             Proyek WebView Android (data pasar real-time via HTTPS, tanpa order live)
+  tests/               65 test (node:test)
   .env.example         Contoh konfigurasi (tanpa token asli)
 ```
 
@@ -57,7 +58,7 @@ trading-bot/
 
 ```bash
 cd trading-bot
-npm test                              # 56 test
+npm test                              # 65 test
 node src/cli.js demo --strategy all   # backtest semua strategi pada data sintetis
 node src/cli.js strategies            # daftar strategi & parameter default
 node src/cli.js scan --synthetic      # sinyal terakhir semua strategi
@@ -66,14 +67,18 @@ node src/cli.js paper --synthetic     # paper trading replay (state di data/pape
 
 Atau lewat npm script: `npm start`, `npm run demo`, `npm run scan`, `npm run paper`, `npm run bridge:sim`.
 
-## APK Android (offline, untuk HP)
+## APK Android (data pasar real-time, tanpa order live)
 
-Proyek Android ada di `android/` (WebView + engine JavaScript yang sama, dibundel ke `core.bundle.js`). APK **tidak meminta izin INTERNET** dan tidak bisa mengirim order; isinya:
+Proyek Android ada di `android/` (WebView + engine JavaScript yang sama, dibundel ke `core.bundle.js`). APK meminta izin **INTERNET** hanya untuk mengambil data pasar via HTTPS lewat bridge native (`MainActivity`), dan **tidak bisa mengirim order** ke broker. Isinya:
 
-- **Backtest** 8 strategi (sintetis atau CSV/JSON impor) + kurva ekuitas & daftar trade.
+- **Data**: sumber **Real-time (default)** untuk Forex (9 pasangan: EUR/USD, GBP/USD, USD/JPY, AUD/USD, USD/CAD, USD/CHF, NZD/USD, EUR/JPY, EUR/GBP) dan Komoditas (Emas, Perak, Minyak WTI), plus sumber **Sintetis (demo)** dan **Impor CSV/JSON**.
+  - Provider **Yahoo Finance** (default, tanpa API key): endpoint publik tidak resmi, data bisa delay; Emas/Perak/WTI memakai futures (`GC=F`, `SI=F`, `CL=F`). Timeframe 30m diambil dari 15m dan 4h dari 1h lalu di-resample.
+  - Provider **Twelve Data** (opsional, butuh API key milik Anda): API key disimpan lokal di perangkat (`localStorage` terpisah dari preferensi), tidak ditulis ke log, dan hanya dikirim ke Twelve Data saat mengambil data. Akun demo `demo` hanya terbatas untuk EUR/USD.
+  - Hanya candle yang sudah close yang dipakai untuk backtest/sinyal/paper; harga terakhir indikatif ditampilkan terpisah. Auto-refresh ±60 detik saat aplikasi aktif (mundur bila gagal).
+  - Pilihan provider/simbol/timeframe harus sesuai dengan "Timeframe dasar" saat menjalankan backtest/scan/paper; data bisa di-refresh kapan saja. Semua request lewat allowlist provider/simbol/interval di Java (HTTPS saja, tanpa redirect, timeout, batas ukuran respons).
+- **Backtest** 8 strategi pada data real-time/sintetis/impor + kurva ekuitas & daftar trade.
 - **Sinyal**: scan candle close terakhir semua strategi + momentum multi-timeframe.
-- **Paper**: replay persisten di penyimpanan perangkat (`localStorage`), trade final tidak dihitung ganda, posisi provisional ditandai.
-- **Data**: sumber sintetis (jumlah bar & seed) atau impor CSV/JSON (maks 5000 bar / 4 MB) + pengaturan risiko & timeframe dasar. API Android `minSdk 24`, `targetSdk 35`, berjalan di WebView lokal tanpa akses jaringan.
+- **Paper**: replay persisten di penyimpanan perangkat (`localStorage`), trade final tidak dihitung ganda, posisi provisional ditandai. Pada data real-time, setiap replay hanya memproses candle close baru setelah candle terakhir akun; ganti provider/simbol/timeframe wajib Reset Akun. API Android `minSdk 24`, `targetSdk 35`.
 
 Build APK debug (butuh Android SDK + JDK; di mesin ini sudah terpasang):
 
@@ -90,7 +95,7 @@ Install ke HP:
 1. Transfer `dist\TradingBot-debug.apk` ke HP (kabel/kirim file), lalu buka dan izinkan "install unknown apps" untuk aplikasi file manager.
 2. Atau lewat USB debugging: `adb install -r dist\TradingBot-debug.apk`.
 
-Format impor di HP sama seperti CSV di atas. JSON memakai `time` dalam milidetik epoch (`[{"time":1736121600000,"open":...,"high":...,"low":...,"close":...,"volume":...}]` atau `{ "candles": [...] }`). Keterbatasan APK: hanya data sintetis + impor manual (belum ada pengambilan data pasar otomatis), tanpa live order (untuk live gunakan CLI di PC + bridge MT5), dan batas data sintetis akun paper 3000 bar. Tekan **Reset Akun** dua kali untuk menghapus akun paper di perangkat.
+Format impor di HP sama seperti CSV di atas. JSON memakai `time` dalam milidetik epoch (`[{"time":1736121600000,"open":...,"high":...,"low":...,"close":...,"volume":...}]` atau `{ "candles": [...] }`). Keterbatasan APK: data real-time bergantung pada koneksi internet HP dan ketersediaan/rate limit provider pihak ketiga (bisa delay, tidak lengkap, atau gagal); endpoint Yahoo tidak resmi sehingga bisa berubah; tidak ada order live dari APK (untuk live gunakan CLI di PC + bridge MT5); batas data sintetis akun paper 3000 bar. Data real-time dan hasil backtest bukan jaminan profit. Tekan **Reset Akun** dua kali untuk menghapus akun paper di perangkat.
 
 ## Memakai data nyata (CSV/JSON, CLI)
 
@@ -156,7 +161,8 @@ Pada mode live, order memakai bracket SL/TP dari ATR & RR pada harga close terak
 
 - Backtest memakai satu posisi pada satu waktu; belum ada trailing stop, partial take profit, averaging, atau multi-posisi.
 - Harga eksekusi = open bar berikutnya dengan slippage; SL dicek sebelum TP bila keduanya tersentuh di bar yang sama (konservatif).
-- Data sintetis deterministik hanya untuk demo/test; hasilnya **tidak mencerminkan performa pasar nyata**.
+- Data sintetis deterministik hanya untuk demo/test; hasilnya **tidak mencerminkan performa pasar nyata**. Data real-time dari provider pihak ketiga bisa delay/terkena rate limit dan bukan data resmi bursa; hasil backtest di data nyata juga bukan indikator performa masa depan.
+- APK hanya untuk analisis/paper; tidak ada order live yang dikirim dari HP. Jangan pernah membagikan API key Twelve Data atau menyimpannya di repositori.
 - Strategi memakai indikator klasik; parameter default tidak dioptimasi. Lakukan walk-forward/uji demo sebelum mempertimbangkan uang asli.
 - Mode `live` belum memiliki kill-switch harian/limit loss otomatis di sisi bot; gunakan batas risiko di akun broker dan pengawasan manual.
 - Tidak ada jaminan keamanan absolut: keamanan bridge bergantung pada implementasi bridge Anda, kerahasiaan token, dan isolasi jaringan lokal.
@@ -167,4 +173,4 @@ Pada mode live, order memakai bracket SL/TP dari ATR & RR pada harga close terak
 npm test
 ```
 
-Mencakup: indikator, resampling & momentum tanpa lookahead, 8 strategi (entry buy/sell, kausalitas sinyal), risiko & bracket, backtest (akuntansi trade, fee, determinisme, no lookahead), scanner (termasuk `scanAllStrategies`), data/CSV/konfigurasi, paper account persisten, guard bridge MT5 + simulator, CLI end-to-end (termasuk live ke simulator), bundle WebView (API sama dengan modul Node), dan kelengkapan proyek APK Android (manifest tanpa izin INTERNET, aset lokal tanpa URL jaringan).
+Mencakup: indikator, resampling & momentum tanpa lookahead, 8 strategi (entry buy/sell, kausalitas sinyal), risiko & bracket, backtest (akuntansi trade, fee, determinisme, no lookahead), scanner (termasuk `scanAllStrategies`), data/CSV/konfigurasi, paper account persisten, guard bridge MT5 + simulator, CLI end-to-end (termasuk live ke simulator), bundle WebView (API sama dengan modul Node), feed data pasar (parser Yahoo/Twelve Data dengan fixture, resample 30m/4h, pembuangan candle berjalan, error tanpa membocorkan API key), dan kelengkapan proyek APK Android (manifest hanya izin INTERNET, bridge native ber-allowlist, aset lokal tanpa URL/fetch jaringan).

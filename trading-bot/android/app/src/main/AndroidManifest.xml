@@ -6,7 +6,9 @@
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="35" />
 
-    <!-- Sengaja tanpa izin INTERNET: aplikasi hanya analisis/backtest/paper trading offline. -->
+    <!-- INTERNET hanya untuk mengambil data pasar (HTTPS) via bridge native; tanpa order live. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <application
         android:label="Trading Bot"
         android:icon="@mipmap/ic_launcher"

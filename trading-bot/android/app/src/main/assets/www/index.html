@@ -16,11 +16,11 @@
         <p>Analisis &middot; Backtest &middot; Paper Trading</p>
       </div>
     </div>
-    <span class="pill">Offline</span>
+    <span class="pill">Data Pasar</span>
   </header>
 
   <div class="disclaimer">
-    Alat latihan. Data sintetis &ne; pasar nyata. Tidak ada order dikirim dari aplikasi ini. Bukan jaminan profit.
+    Alat analisis &amp; latihan. Data pasar dari provider pihak ketiga (bisa delay/terbatas). Tidak ada order dikirim dari aplikasi ini. Bukan jaminan profit.
   </div>
 
   <nav class="tabs" id="tabs" aria-label="Menu utama">
@@ -73,14 +73,14 @@
         <label>Strategi
           <select id="paper-strategy"></select>
         </label>
-        <label>Jumlah candle baru per run (data sintetis)
+        <label>Jumlah candle baru per run (khusus data sintetis)
           <input id="paper-window" type="number" min="50" max="2000" step="50" value="300" inputmode="numeric">
         </label>
         <div class="btn-row">
           <button type="button" id="paper-run" class="primary">Jalankan Replay</button>
           <button type="button" id="paper-reset" class="danger">Reset Akun</button>
         </div>
-        <p class="hint">Akun paper tersimpan di perangkat. Setiap replay menambah candle baru lalu menghitung ulang secara deterministik; trade final tidak dihitung ganda. Untuk data impor, semua candle setelah posisi terakhir diproses.</p>
+        <p class="hint">Akun paper tersimpan di perangkat. Setiap replay menambah candle baru lalu menghitung ulang secara deterministik; trade final tidak dihitung ganda. Untuk data impor dan real-time, semua candle close baru setelah posisi terakhir diproses.</p>
       </div>
       <div id="paper-error" class="alert error hidden"></div>
       <div id="paper-notice" class="alert info hidden"></div>
@@ -92,10 +92,43 @@
       <div class="card">
         <h2>Sumber Data</h2>
         <div class="radio-row">
-          <label class="radio"><input type="radio" name="source" value="synthetic" checked> Sintetis (demo)</label>
+          <label class="radio"><input type="radio" name="source" value="realtime" checked> Real-time (Forex/Emas)</label>
+          <label class="radio"><input type="radio" name="source" value="synthetic"> Sintetis (demo)</label>
           <label class="radio"><input type="radio" name="source" value="imported"> Impor CSV/JSON</label>
         </div>
-        <div id="data-synth">
+        <div id="data-realtime">
+          <div class="grid2">
+            <label>Provider
+              <select id="rt-provider">
+                <option value="yahoo">Yahoo Finance (tanpa API key)</option>
+                <option value="twelvedata">Twelve Data (butuh API key)</option>
+              </select>
+            </label>
+            <label>Simbol
+              <select id="rt-symbol">
+                <option value="EURUSD">EUR/USD</option>
+                <option value="XAUUSD">Emas (XAU/USD)</option>
+              </select>
+            </label>
+          </div>
+          <p class="hint" id="rt-provider-note"></p>
+          <div id="rt-key-wrap" class="hidden">
+            <label>API key Twelve Data (disimpan lokal di perangkat)
+              <input id="rt-apikey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="tempel API key di sini">
+            </label>
+            <div class="btn-row">
+              <button type="button" id="rt-key-clear" class="secondary">Hapus API Key</button>
+            </div>
+            <p class="hint">API key hanya disimpan di penyimpanan lokal aplikasi, tidak ditulis ke log, dan hanya dikirim ke Twelve Data saat mengambil data.</p>
+          </div>
+          <label class="check-row"><input id="rt-autorefresh" type="checkbox" checked> Refresh otomatis &plusmn;60 detik saat aplikasi aktif (mundur bila gagal)</label>
+          <div class="btn-row">
+            <button type="button" id="rt-refresh" class="primary">Ambil / Refresh Data</button>
+          </div>
+          <div id="rt-status" class="status-box">Belum ada data pasar real-time.</div>
+          <p class="hint">Diambil via HTTPS dari provider pihak ketiga; candle yang belum close dibuang untuk analisis. Timeframe mengikuti &quot;Timeframe dasar&quot; di kartu Pengaturan Risiko &amp; Waktu. Data bisa delay, endpoint Yahoo tidak resmi, dan tunduk pada rate limit provider. Tidak ada order live.</p>
+        </div>
+        <div id="data-synth" class="hidden">
           <div class="grid2">
             <label>Jumlah bar
               <input id="data-bars" type="number" min="100" max="3000" step="100" value="800" inputmode="numeric">
@@ -174,18 +207,19 @@
           <li>Biaya fee per sisi + slippage per eksekusi; ukuran posisi dibatasi risiko per trade dan maks posisi.</li>
           <li>Momentum memakai RSI, ROC, MACD histogram, Stochastic, dan ADX pada timeframe 1x/4x/16x; hanya bar yang sudah close (tanpa lookahead).</li>
           <li>Backtest tidak memperhitungkan gap berita, likuiditas, swap, atau slippage ekstrem.</li>
-          <li>Hasil di data sintetis hanya latihan dan bukan indikator performa pasar nyata.</li>
+          <li>Data real-time berasal dari provider pihak ketiga (Yahoo Finance/Twelve Data) dan bisa delay, tidak lengkap, atau terkena rate limit; candle yang belum close tidak dipakai untuk analisis.</li>
+          <li>Hasil di data sintetis hanya latihan; hasil backtest pada data nyata juga bukan indikator performa masa depan atau jaminan profit.</li>
         </ul>
       </div>
       <div class="card">
         <h2>Tentang Aplikasi</h2>
-        <p class="hint">APK ini berjalan <strong>offline</strong> tanpa izin INTERNET. Untuk mode live MT5, gunakan CLI di PC dengan bridge lokal (default terkunci; tetap mulai dari akun demo). Jangan pernah membagikan token/API key.</p>
+        <p class="hint">APK ini memakai izin <strong>INTERNET</strong> hanya untuk mengambil data pasar via HTTPS dari Yahoo Finance (default, tanpa API key) atau Twelve Data (opsional, API key milik Anda disimpan lokal di perangkat). Tidak ada order live yang dikirim dari HP. Untuk mode live MT5, gunakan CLI di PC dengan bridge lokal (default terkunci; tetap mulai dari akun demo). Jangan pernah membagikan token/API key.</p>
         <p class="hint">Trading Bot v1.0.0 &middot; engine JavaScript lokal (8 strategi, momentum multi-timeframe, backtest, paper trading).</p>
       </div>
     </section>
   </main>
 
-  <footer class="app-footer">Trading Bot &middot; Offline &middot; Bukan nasihat keuangan</footer>
+  <footer class="app-footer">Trading Bot &middot; Analisis &amp; Paper &middot; Bukan nasihat keuangan</footer>
 
   <script src="core.bundle.js"></script>
   <script src="app.js"></script>

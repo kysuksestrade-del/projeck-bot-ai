@@ -16,6 +16,7 @@ export const CORE_MODULES = [
   'dataCore.js',
   'indicators.js',
   'resample.js',
+  'marketFeed.js',
   'momentum.js',
   'strategies.js',
   'risk.js',

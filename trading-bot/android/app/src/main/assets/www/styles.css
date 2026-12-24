@@ -132,7 +132,7 @@ label {
   color: var(--muted);
   margin-bottom: 10px;
 }
-input[type="number"], input[type="text"], select {
+input[type="number"], input[type="text"], input[type="password"], select {
   display: block;
   width: 100%;
   margin-top: 4px;
@@ -145,7 +145,7 @@ input[type="number"], input[type="text"], select {
   font-size: 16px;
   outline: none;
 }
-input[type="number"]:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.22); }
+input[type="number"]:focus, input[type="text"]:focus, input[type="password"]:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.22); }
 select { appearance: none; -webkit-appearance: none; background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%); background-position: calc(100% - 16px) 50%, calc(100% - 11px) 50%; background-size: 5px 5px, 5px 5px; background-repeat: no-repeat; padding-right: 30px; }
 
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
@@ -157,6 +157,28 @@ select { appearance: none; -webkit-appearance: none; background-image: linear-gr
   color: var(--text); font-size: 12.5px; cursor: pointer;
 }
 .radio input { width: 16px; height: 16px; accent-color: var(--accent); margin: 0; }
+.check-row {
+  display: flex; align-items: flex-start; gap: 8px;
+  margin: 4px 0 10px; color: var(--text); font-size: 12.5px; cursor: pointer;
+}
+.check-row input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--accent); flex: 0 0 auto; }
+
+.status-box {
+  margin-top: 10px;
+  padding: 10px 11px;
+  border-radius: 10px;
+  background: var(--card2);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+.status-box .st-line { display: block; }
+.status-box .st-muted { color: var(--muted); }
+.status-box .st-err { color: #fca5a5; }
+.status-box .st-ok { color: #86efac; }
+.status-box .st-warn { color: #fcd34d; }
 
 .file-label {
   display: block;

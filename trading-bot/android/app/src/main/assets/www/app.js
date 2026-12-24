@@ -1,4 +1,6 @@
-/* Trading Bot - aplikasi WebView offline. Engine murni ada di window.TradingCore (core.bundle.js). */
+/* Trading Bot - aplikasi WebView. Engine murni ada di window.TradingCore (core.bundle.js).
+   Data pasar nyata diambil lewat bridge native window.TradingNative (HTTPS ke provider yang di-allowlist);
+   tidak ada request jaringan langsung dari JS dan tidak ada order live. */
 (function () {
   'use strict';
 
@@ -10,9 +12,13 @@
 
   var PREFS_KEY = 'tradingbot.prefs.v1';
   var PAPER_KEY = 'tradingbot.paper.v1';
+  var API_KEY_STORAGE = 'tradingbot.apikey.v1';
   var TABS = ['backtest', 'scan', 'paper', 'data', 'info'];
   var PAPER_MIN_BARS = 60;
   var MAX_SYNTHETIC_BARS = 3000;
+  var REALTIME_MIN_BARS = 60;
+  var REALTIME_REFRESH_MS = 60000;
+  var REALTIME_MAX_BACKOFF_MS = 300000;
 
   var DEFAULT_SETTINGS = {
     initialBalance: 10000,
@@ -32,7 +38,8 @@
   var DEFAULT_PREFS = {
     settings: copy(DEFAULT_SETTINGS),
     synthetic: { bars: 800, seed: 42 },
-    source: 'synthetic'
+    realtime: { provider: 'yahoo', symbol: 'EURUSD', autoRefresh: true },
+    source: 'realtime'
   };
 
   var state = {
@@ -43,7 +50,19 @@
     backtest: { results: null, error: null, expanded: {} },
     scan: { data: null, error: null },
     paper: { account: null, outcome: null, error: null, notice: null },
-    data: { preview: null, error: null }
+    data: { preview: null, error: null },
+    realtime: {
+      data: null,
+      loading: false,
+      error: null,
+      lastAttemptAt: 0,
+      lastSuccessAt: 0,
+      backoffMs: REALTIME_REFRESH_MS,
+      requestSeq: 0,
+      activeRequestId: null,
+      activeMeta: null,
+      timer: null
+    }
   };
 
   // ---------- util ----------
@@ -136,8 +155,22 @@
         if (isInt(bars) && bars >= 100 && bars <= MAX_SYNTHETIC_BARS) state.prefs.synthetic.bars = bars;
         if (isInt(seed)) state.prefs.synthetic.seed = seed;
       }
-      // Data impor hanya ada di memori; jangan biarkan sumber "imported" tanpa file.
-      state.prefs.source = 'synthetic';
+      var hadRealtimePrefs = !!(parsed && parsed.realtime && typeof parsed.realtime === 'object');
+      if (hadRealtimePrefs) {
+        var rtp = String(parsed.realtime.provider || '').toLowerCase();
+        if (rtp === 'yahoo' || rtp === 'twelvedata') state.prefs.realtime.provider = rtp;
+        try {
+          if (parsed.realtime.symbol) state.prefs.realtime.symbol = Core.getMarketSymbol(parsed.realtime.symbol).id;
+        } catch (e) { /* pakai default */ }
+        state.prefs.realtime.autoRefresh = parsed.realtime.autoRefresh !== false;
+      }
+      // Preferensi lama (sebelum ada data real-time) dimigrasikan ke real-time;
+      // data impor hanya ada di memori jadi tidak bisa dipulihkan setelah reload.
+      if (hadRealtimePrefs) {
+        state.prefs.source = parsed.source === 'synthetic' ? 'synthetic' : 'realtime';
+      } else {
+        state.prefs.source = 'realtime';
+      }
     } catch (e) { /* pakai default */ }
   }
 
@@ -200,7 +233,324 @@
 
   function currentSource() {
     var checked = document.querySelector('input[name="source"]:checked');
-    return checked ? checked.value : 'synthetic';
+    return checked ? checked.value : 'realtime';
+  }
+
+  // ---------- real-time market data ----------
+  function hasNativeBridge() {
+    return !!(window.TradingNative && typeof window.TradingNative.fetchMarket === 'function');
+  }
+
+  function redactSecrets(text) {
+    var s = text === null || text === undefined ? '' : String(text);
+    var key = storageGet(API_KEY_STORAGE);
+    if (key && key.length >= 4) s = s.split(key).join('[disembunyikan]');
+    s = s.replace(/(apikey=)[^&\s]+/gi, '$1[disembunyikan]');
+    return s;
+  }
+
+  function rtProviderInfo(id) {
+    return Core.MARKET_PROVIDERS[id] || null;
+  }
+
+  function rtSymbolInfo(id) {
+    try { return Core.getMarketSymbol(id); } catch (e) { return null; }
+  }
+
+  function realtimeSourceKey() {
+    var tf;
+    try { tf = collectSettings().baseTimeframeMinutes; } catch (e) { tf = state.prefs.settings.baseTimeframeMinutes; }
+    return $('rt-provider').value + ':' + $('rt-symbol').value + ':' + tf;
+  }
+
+  function realtimeMatchesSelection(data) {
+    if (!data) return false;
+    var tf;
+    try { tf = collectSettings().baseTimeframeMinutes; } catch (e) { return false; }
+    return data.provider === $('rt-provider').value
+      && data.symbolId === $('rt-symbol').value
+      && data.timeframeMinutes === tf;
+  }
+
+  function populateRealtimeControls() {
+    var provSel = $('rt-provider');
+    provSel.innerHTML = '';
+    ['yahoo', 'twelvedata'].forEach(function (id) {
+      var p = Core.MARKET_PROVIDERS[id];
+      if (!p) return;
+      var opt = document.createElement('option');
+      opt.value = p.id;
+      opt.textContent = p.label + (p.requiresKey ? ' (butuh API key)' : ' (tanpa API key)');
+      provSel.appendChild(opt);
+    });
+    var symSel = $('rt-symbol');
+    symSel.innerHTML = '';
+    var groups = {};
+    var order = [];
+    Core.MARKET_SYMBOLS.forEach(function (sym) {
+      var g = sym.group || 'Lainnya';
+      if (!groups[g]) { groups[g] = []; order.push(g); }
+      groups[g].push(sym);
+    });
+    order.forEach(function (g) {
+      var og = document.createElement('optgroup');
+      og.label = g;
+      groups[g].forEach(function (sym) {
+        var opt = document.createElement('option');
+        opt.value = sym.id;
+        opt.textContent = sym.label + (sym.note ? ' \u2014 ' + sym.note : '');
+        og.appendChild(opt);
+      });
+      symSel.appendChild(og);
+    });
+  }
+
+  function updateRealtimeProviderUI() {
+    var provider = $('rt-provider').value;
+    var info = rtProviderInfo(provider);
+    $('rt-key-wrap').classList.toggle('hidden', !(info && info.requiresKey));
+    var note = $('rt-provider-note');
+    if (note) note.textContent = info ? info.note : '';
+  }
+
+  function updateRealtimeBusyUI() {
+    var btn = $('rt-refresh');
+    if (!btn) return;
+    btn.disabled = !!state.realtime.loading;
+    btn.textContent = state.realtime.loading ? 'Mengambil data...' : 'Ambil / Refresh Data';
+  }
+
+  function renderRealtimeStatus() {
+    var box = $('rt-status');
+    if (!box) return;
+    var rt = state.realtime;
+    var d = rt.data;
+    var lines = [];
+    if (rt.loading) lines.push('<span class="st-line st-warn">Mengambil data pasar dari provider...</span>');
+    if (d) {
+      var sym = rtSymbolInfo(d.symbolId);
+      var prov = rtProviderInfo(d.provider);
+      var last = d.candles[d.candles.length - 1];
+      var first = d.candles[0];
+      lines.push('<span class="st-line"><strong>' + esc(sym ? sym.label : d.symbolId) + '</strong> &middot; ' + esc(tfLabel(d.timeframeMinutes)) + ' &middot; ' + esc(prov ? prov.label : d.provider) + ' &middot; ' + esc(fmtNum(d.candles.length, 0)) + ' candle close</span>');
+      lines.push('<span class="st-line st-muted">Rentang candle: ' + esc(fmtTime(first.time)) + ' s/d ' + esc(fmtTime(last.time)) + ' &middot; close terakhir ' + esc(fmtNum(last.close, 5)) + '</span>');
+      if (d.quote && isFinite(Number(d.quote.price))) {
+        lines.push('<span class="st-line">Harga terakhir (indikatif, bisa candle berjalan): <strong>' + esc(fmtNum(d.quote.price, 5)) + '</strong> @ ' + esc(fmtTime(d.quote.time)) + '</span>');
+      }
+      lines.push('<span class="st-line st-muted">Diambil: ' + esc(fmtTime(d.fetchedAt)) + ' (waktu perangkat)</span>');
+      if (!realtimeMatchesSelection(d)) {
+        lines.push('<span class="st-line st-warn">Pilihan provider/simbol/timeframe berubah. Tekan Ambil / Refresh Data sebelum menjalankan backtest/scan/paper.</span>');
+      } else {
+        lines.push('<span class="st-line st-ok">Data siap dipakai untuk Backtest, Sinyal, dan Paper.</span>');
+      }
+    } else if (!rt.loading) {
+      lines.push('<span class="st-line st-muted">Belum ada data pasar real-time. Pilih provider &amp; simbol lalu tekan Ambil / Refresh Data.</span>');
+    }
+    if (rt.error) lines.push('<span class="st-line st-err">Error terakhir: ' + esc(routeError(rt.error)) + (d ? ' (menampilkan data terakhir yang berhasil diambil)' : '') + '</span>');
+    var auto = $('rt-autorefresh') && $('rt-autorefresh').checked;
+    lines.push('<span class="st-line st-muted">Auto-refresh: ' + (auto ? 'aktif' : 'nonaktif') + ' &middot; HTTP via ' + (hasNativeBridge() ? 'bridge native APK' : 'tidak tersedia di browser') + '</span>');
+    box.innerHTML = lines.join('');
+  }
+
+  function routeError(text) {
+    return redactSecrets(text);
+  }
+
+  function onClearApiKey() {
+    storageRemove(API_KEY_STORAGE);
+    if ($('rt-apikey')) $('rt-apikey').value = '';
+    clearDataError();
+    var ok = $('data-ok');
+    if (ok) {
+      ok.textContent = 'API key dihapus dari perangkat.';
+      ok.classList.remove('hidden');
+      setTimeout(function () { ok.classList.add('hidden'); }, 3000);
+    }
+    renderRealtimeStatus();
+  }
+
+  function onRealtimeSelectionChanged() {
+    updateRealtimeProviderUI();
+    state.prefs.realtime.provider = $('rt-provider').value;
+    state.prefs.realtime.symbol = $('rt-symbol').value;
+    state.prefs.realtime.autoRefresh = !!$('rt-autorefresh').checked;
+    var source = currentSource();
+    state.prefs.source = source;
+    savePrefs();
+    clearDataError();
+    state.realtime.error = null;
+    if (source === 'realtime') {
+      var d = state.realtime.data;
+      state.data.preview = d && realtimeMatchesSelection(d) ? d.candles.slice(-5) : null;
+      invalidateResults();
+      updateDataUI();
+      renderDataPreview();
+    } else {
+      updateSourceBadges();
+      renderDataSummary();
+    }
+    renderRealtimeStatus();
+  }
+
+  function onAutoRefreshChanged() {
+    state.prefs.realtime.autoRefresh = !!$('rt-autorefresh').checked;
+    savePrefs();
+    renderRealtimeStatus();
+    if (state.prefs.realtime.autoRefresh && currentSource() === 'realtime' && hasNativeBridge() && !state.realtime.data && !state.realtime.loading) {
+      requestMarketData({ auto: true });
+    }
+  }
+
+  function requestMarketData(options) {
+    options = options || {};
+    var rt = state.realtime;
+    if (rt.loading) return false;
+    var provider = $('rt-provider').value;
+    var symbolId = $('rt-symbol').value;
+    clearDataError();
+    hideDataOk();
+    if (!rtProviderInfo(provider)) {
+      rt.error = 'Provider data tidak dikenal.';
+      showDataError(rt.error);
+      renderRealtimeStatus();
+      return false;
+    }
+    if (!hasNativeBridge()) {
+      rt.error = 'Pengambilan data pasar hanya tersedia di aplikasi Android (APK). Di browser gunakan data sintetis atau impor.';
+      showDataError(rt.error);
+      renderRealtimeStatus();
+      return false;
+    }
+    var settings;
+    var request;
+    var apiKey = '';
+    try {
+      settings = collectSettings();
+      request = Core.buildMarketRequest({ provider: provider, symbolId: symbolId, timeframeMinutes: settings.baseTimeframeMinutes });
+      if (provider === 'twelvedata') {
+        apiKey = String($('rt-apikey').value || '').trim();
+        if (!/^[A-Za-z0-9._-]{8,128}$/.test(apiKey)) {
+          throw new Error('API key Twelve Data wajib diisi (8-128 karakter tanpa spasi).');
+        }
+        storageSet(API_KEY_STORAGE, apiKey);
+      }
+    } catch (err) {
+      rt.error = redactSecrets(err && err.message ? err.message : String(err));
+      showDataError(rt.error);
+      renderRealtimeStatus();
+      return false;
+    }
+    state.prefs.realtime.provider = provider;
+    state.prefs.realtime.symbol = symbolId;
+    state.prefs.realtime.autoRefresh = !!$('rt-autorefresh').checked;
+    state.prefs.source = currentSource();
+    savePrefs();
+    rt.loading = true;
+    rt.error = null;
+    rt.lastAttemptAt = Date.now();
+    rt.requestSeq += 1;
+    var requestId = 'r' + rt.lastAttemptAt + '-' + rt.requestSeq;
+    rt.activeRequestId = requestId;
+    rt.activeMeta = { provider: provider, symbolId: symbolId, timeframeMinutes: settings.baseTimeframeMinutes };
+    updateRealtimeBusyUI();
+    renderRealtimeStatus();
+    try {
+      window.TradingNative.fetchMarket(requestId, request.provider, request.symbol, request.interval, apiKey);
+    } catch (err) {
+      rt.loading = false;
+      rt.activeRequestId = null;
+      rt.activeMeta = null;
+      rt.error = 'Gagal memanggil layanan data pasar di perangkat.';
+      rt.backoffMs = Math.min(REALTIME_MAX_BACKOFF_MS, Math.max(REALTIME_REFRESH_MS, rt.backoffMs * 2));
+      showDataError(rt.error);
+      updateRealtimeBusyUI();
+      renderRealtimeStatus();
+      return false;
+    }
+    return true;
+  }
+
+  function handleMarketResponse(requestId, ok, status, payload, error) {
+    var rt = state.realtime;
+    if (!rt.activeRequestId || requestId !== rt.activeRequestId) return;
+    var meta = rt.activeMeta || {};
+    rt.loading = false;
+    rt.activeRequestId = null;
+    rt.activeMeta = null;
+    updateRealtimeBusyUI();
+
+    function fail(message) {
+      rt.error = redactSecrets(message || 'Gagal mengambil data pasar.');
+      rt.backoffMs = Math.min(REALTIME_MAX_BACKOFF_MS, Math.max(REALTIME_REFRESH_MS, rt.backoffMs * 2));
+      showDataError(rt.error + (rt.data ? ' Menampilkan data terakhir yang berhasil diambil.' : ''));
+      renderRealtimeStatus();
+      renderDataSummary();
+      updateSourceBadges();
+    }
+
+    if (!ok) {
+      fail(typeof error === 'string' && error ? error : 'Gagal mengambil data pasar.');
+      return;
+    }
+    var parsed;
+    try {
+      parsed = Core.parseMarketResponse(meta.provider, payload, {
+        timeframeMinutes: meta.timeframeMinutes,
+        nowMs: Date.now(),
+        minBars: 2,
+        maxBars: 3000
+      });
+      if (!parsed.candles || parsed.candles.length < REALTIME_MIN_BARS) {
+        throw new Error('Data real-time belum cukup (' + (parsed.candles ? parsed.candles.length : 0) + ' candle close; minimal ' + REALTIME_MIN_BARS + '). Coba timeframe lebih tinggi atau provider lain.');
+      }
+      Core.validateCandles(parsed.candles);
+    } catch (err) {
+      fail(err && err.message ? err.message : String(err));
+      return;
+    }
+    var old = rt.data;
+    var changed = !old
+      || old.provider !== meta.provider
+      || old.symbolId !== meta.symbolId
+      || old.timeframeMinutes !== meta.timeframeMinutes
+      || old.candles.length !== parsed.candles.length
+      || old.candles[old.candles.length - 1].time !== parsed.candles[parsed.candles.length - 1].time;
+    var now = Date.now();
+    rt.data = {
+      provider: meta.provider,
+      symbolId: meta.symbolId,
+      timeframeMinutes: meta.timeframeMinutes,
+      candles: parsed.candles,
+      quote: parsed.quote,
+      meta: parsed.meta,
+      fetchedAt: now
+    };
+    rt.lastSuccessAt = now;
+    rt.backoffMs = REALTIME_REFRESH_MS;
+    rt.error = null;
+    clearDataError();
+    if (currentSource() === 'realtime') {
+      state.data.preview = realtimeMatchesSelection(rt.data) ? rt.data.candles.slice(-5) : null;
+      if (changed) invalidateResults();
+      updateDataUI();
+      renderDataPreview();
+    }
+    renderRealtimeStatus();
+    updateSourceBadges();
+    renderDataSummary();
+  }
+
+  function realtimeTick() {
+    var rt = state.realtime;
+    if (rt.loading) return;
+    if (currentSource() !== 'realtime') return;
+    if (!$('rt-autorefresh') || !$('rt-autorefresh').checked) return;
+    if (document.visibilityState === 'hidden') return;
+    if (!hasNativeBridge()) return;
+    if (!rt.data && !rt.error) return;
+    var wait = Math.max(REALTIME_REFRESH_MS, rt.backoffMs);
+    if (Date.now() - rt.lastAttemptAt < wait) return;
+    requestMarketData({ auto: true });
   }
 
   function settingsMatch(a, b) {
@@ -249,7 +599,12 @@
     $('set-timeframe').value = String(s.baseTimeframeMinutes);
     $('data-bars').value = String(state.prefs.synthetic.bars);
     $('data-seed').value = String(state.prefs.synthetic.seed);
-    var source = state.prefs.source === 'imported' && state.imported ? 'imported' : 'synthetic';
+    $('rt-provider').value = state.prefs.realtime.provider;
+    $('rt-symbol').value = state.prefs.realtime.symbol;
+    $('rt-autorefresh').checked = state.prefs.realtime.autoRefresh !== false;
+    $('rt-apikey').value = storageGet(API_KEY_STORAGE) || '';
+    updateRealtimeProviderUI();
+    var source = state.prefs.source === 'realtime' ? 'realtime' : (state.prefs.source === 'imported' && state.imported ? 'imported' : 'synthetic');
     var radio = document.querySelector('input[name="source"][value="' + source + '"]');
     if (radio) radio.checked = true;
   }
@@ -276,7 +631,17 @@
   }
 
   function sourceBadgeText() {
-    if (currentSource() === 'imported') {
+    var source = currentSource();
+    if (source === 'realtime') {
+      var d = state.realtime.data;
+      if (!d) return 'Real-time: belum ada data';
+      var sym = rtSymbolInfo(d.symbolId);
+      var prov = rtProviderInfo(d.provider);
+      var txt = 'Real-time: ' + (sym ? sym.label : d.symbolId) + ' ' + tfLabel(d.timeframeMinutes) + ' via ' + (prov ? prov.label : d.provider) + ' (' + d.candles.length + ' bar)';
+      if (!realtimeMatchesSelection(d)) txt += ' [perlu refresh]';
+      return txt;
+    }
+    if (source === 'imported') {
       return state.imported ? ('Impor: ' + state.imported.name + ' (' + state.imported.candles.length + ' bar)') : 'Impor: belum ada file';
     }
     var bars = $('data-bars') ? $('data-bars').value : '?';
@@ -300,7 +665,18 @@
     if (!el) return;
     var source = currentSource();
     try {
-      if (source === 'imported') {
+      if (source === 'realtime') {
+        var d = state.realtime.data;
+        if (!d) {
+          el.textContent = 'Belum ada data pasar real-time. Pilih provider & simbol lalu tekan "Ambil / Refresh Data".';
+          return;
+        }
+        var sym = rtSymbolInfo(d.symbolId);
+        var prov = rtProviderInfo(d.provider);
+        var last = d.candles[d.candles.length - 1];
+        el.textContent = 'Data real-time: ' + (sym ? sym.label : d.symbolId) + ' ' + tfLabel(d.timeframeMinutes) + ' via ' + (prov ? prov.label : d.provider) +
+          ' \u2014 ' + fmtNum(d.candles.length, 0) + ' candle close, ' + fmtTime(d.candles[0].time) + ' s/d ' + fmtTime(last.time) + '. Diambil ' + fmtTime(d.fetchedAt) + '.';
+      } else if (source === 'imported') {
         if (!state.imported) {
           el.textContent = 'Belum ada file impor. Tekan "Pilih file CSV/JSON" untuk memuat data.';
           return;
@@ -335,7 +711,7 @@
 
   function showDataError(message) {
     var el = $('data-error');
-    el.textContent = message;
+    el.textContent = redactSecrets(message);
     el.classList.remove('hidden');
   }
   function clearDataError() {
@@ -379,7 +755,22 @@
     var source = currentSource();
     var candles;
     var label;
-    if (source === 'imported') {
+    if (source === 'realtime') {
+      var feed = state.realtime.data;
+      if (!feed) throw new Error('Belum ada data real-time. Buka tab Data lalu tekan Ambil / Refresh Data.');
+      if (feed.provider !== $('rt-provider').value || feed.symbolId !== $('rt-symbol').value) {
+        throw new Error('Pilihan provider/simbol data real-time berubah. Buka tab Data lalu tekan Ambil / Refresh Data.');
+      }
+      if (feed.timeframeMinutes !== settings.baseTimeframeMinutes) {
+        throw new Error('Timeframe data real-time (' + tfLabel(feed.timeframeMinutes) + ') berbeda dari pengaturan (' + tfLabel(settings.baseTimeframeMinutes) + '). Buka tab Data lalu tekan Ambil / Refresh Data.');
+      }
+      Core.validateCandles(feed.candles);
+      candles = feed.candles;
+      var sym = rtSymbolInfo(feed.symbolId);
+      var prov = rtProviderInfo(feed.provider);
+      var lastCandle = feed.candles[feed.candles.length - 1];
+      label = 'Real-time: ' + (sym ? sym.label : feed.symbolId) + ' ' + tfLabel(feed.timeframeMinutes) + ' via ' + (prov ? prov.label : feed.provider) + ' (' + feed.candles.length + ' bar, close s/d ' + fmtTime(lastCandle.time) + ')';
+    } else if (source === 'imported') {
       if (!state.imported) throw new Error('Belum ada data impor. Buka tab Data lalu pilih file CSV/JSON.');
       Core.validateCandles(state.imported.candles);
       candles = state.imported.candles;
@@ -673,6 +1064,20 @@
       'Dibuka ' + esc(fmtIso(t.entryTime)) + ' (candle #' + esc(t.entryIndex) + ')</p></div>';
   }
 
+  function paperSourceDisplay(acc) {
+    if (acc.sourceType === 'realtime') {
+      var parts = String(acc.sourceName || '').split(':');
+      if (parts.length === 3) {
+        var sym = rtSymbolInfo(parts[1]);
+        var prov = rtProviderInfo(parts[0]);
+        return 'Real-time: ' + (sym ? sym.label : parts[1]) + ' ' + tfLabel(parts[2]) + ' via ' + (prov ? prov.label : parts[0]);
+      }
+      return 'Real-time: ' + (acc.sourceName || '-');
+    }
+    if (acc.sourceType === 'imported') return 'Impor: ' + (acc.sourceName || '-');
+    return 'Sintetis seed ' + (acc.seed === null || acc.seed === undefined ? '-' : acc.seed);
+  }
+
   function renderPaper() {
     var errBox = $('paper-error');
     var notice = $('paper-notice');
@@ -700,9 +1105,7 @@
     }
 
     var strategy = Core.getStrategy(acc.strategyId);
-    var srcText = acc.sourceType === 'imported'
-      ? 'Impor: ' + (acc.sourceName || '-')
-      : 'Sintetis seed ' + (acc.seed === null || acc.seed === undefined ? '-' : acc.seed);
+    var srcText = paperSourceDisplay(acc);
     var html = '<div class="result-summary">Akun paper &middot; ' + esc(srcText) + ' &middot; ' + esc(fmtNum(acc.candles.length, 0)) + ' bar diproses</div>';
     html += '<div class="card"><div class="row-between"><h2>' + esc(strategy.name) + '</h2><span class="badge">' + (acc.provisional ? 'Ada posisi provisional' : 'Semua trade final') + '</span></div>';
     if (!acc.metrics) {
@@ -759,9 +1162,22 @@
         var settings = collectSettings();
         var source = currentSource();
         var strategyId = $('paper-strategy').value;
-        var windowBars = readNumber('paper-window', 'Jumlah candle baru', { integer: true, min: 50, max: 2000 });
+        var windowBars = 0;
         var account = state.paper.account;
         var syn = null;
+        var rtFeed = null;
+
+        if (source === 'realtime') {
+          rtFeed = state.realtime.data;
+          if (!rtFeed) throw new Error('Belum ada data real-time. Buka tab Data lalu tekan Ambil / Refresh Data.');
+          if (rtFeed.provider !== $('rt-provider').value || rtFeed.symbolId !== $('rt-symbol').value) {
+            throw new Error('Pilihan provider/simbol data real-time berubah. Buka tab Data lalu tekan Ambil / Refresh Data.');
+          }
+          if (rtFeed.timeframeMinutes !== settings.baseTimeframeMinutes) {
+            throw new Error('Timeframe data real-time (' + tfLabel(rtFeed.timeframeMinutes) + ') berbeda dari pengaturan (' + tfLabel(settings.baseTimeframeMinutes) + '). Buka tab Data lalu tekan Ambil / Refresh Data.');
+          }
+          Core.validateCandles(rtFeed.candles);
+        }
 
         if (!account) {
           syn = source === 'synthetic' ? collectSynthetic() : null;
@@ -769,7 +1185,9 @@
           account = Core.createPaperAccount({ strategyId: strategyId, settings: settings });
           account.sourceType = source;
           account.seed = syn ? syn.seed : null;
-          account.sourceName = source === 'imported' ? state.imported.name : null;
+          if (source === 'imported') account.sourceName = state.imported.name;
+          else if (source === 'realtime') account.sourceName = realtimeSourceKey();
+          else account.sourceName = null;
         } else {
           if (account.strategyId !== strategyId) {
             throw new Error('Akun paper memakai strategi "' + account.strategyId + '". Pilih strategi itu atau tekan Reset Akun.');
@@ -785,16 +1203,21 @@
             if (Number(account.seed) !== syn.seed) {
               throw new Error('Seed data sintetis berbeda dari akun paper (' + account.seed + '). Kembalikan seed semula atau tekan Reset Akun.');
             }
-          } else {
+          } else if (source === 'imported') {
             if (!state.imported) throw new Error('Belum ada data impor. Buka tab Data lalu pilih file CSV/JSON.');
             if ((account.sourceName || '') !== state.imported.name) {
               throw new Error('File data impor berbeda dari akun paper (' + (account.sourceName || '-') + '). Tekan Reset Akun untuk memakai file baru.');
+            }
+          } else {
+            if ((account.sourceName || '') !== realtimeSourceKey()) {
+              throw new Error('Data real-time berbeda dari akun paper (' + (account.sourceName || '-') + '). Tekan Reset Akun untuk memakai simbol/provider/timeframe baru.');
             }
           }
         }
 
         var pending = [];
         if (source === 'synthetic') {
+          windowBars = readNumber('paper-window', 'Jumlah candle baru', { integer: true, min: 50, max: 2000 });
           syn = syn || collectSynthetic();
           var target = account.candles.length + windowBars;
           if (target > MAX_SYNTHETIC_BARS) {
@@ -808,7 +1231,7 @@
           for (var i = 0; i < generated.length; i += 1) {
             if (account.lastCandleTime === null || generated[i].time > account.lastCandleTime) pending.push(generated[i]);
           }
-        } else {
+        } else if (source === 'imported') {
           for (var j = 0; j < state.imported.candles.length; j += 1) {
             var c = state.imported.candles[j];
             if (account.lastCandleTime === null || c.time > account.lastCandleTime) pending.push(c);
@@ -817,6 +1240,18 @@
             state.paper.error = null;
             state.paper.outcome = null;
             state.paper.notice = 'Tidak ada candle baru pada data impor. Akun paper tidak berubah.';
+            renderPaper();
+            return;
+          }
+        } else {
+          for (var k = 0; k < rtFeed.candles.length; k += 1) {
+            var rc = rtFeed.candles[k];
+            if (account.lastCandleTime === null || rc.time > account.lastCandleTime) pending.push(rc);
+          }
+          if (!pending.length) {
+            state.paper.error = null;
+            state.paper.outcome = null;
+            state.paper.notice = 'Tidak ada candle close baru pada data real-time. Akun paper tidak berubah.';
             renderPaper();
             return;
           }
@@ -839,6 +1274,7 @@
         // Simpan juga preferensi sumber/settings yang dipakai.
         state.prefs.settings = settings;
         state.prefs.synthetic = syn ? { bars: syn.bars, seed: syn.seed } : state.prefs.synthetic;
+        state.prefs.source = source;
         savePrefs();
         renderPaper();
       } catch (err) {
@@ -893,10 +1329,12 @@
 
   function updateDataUI() {
     var source = currentSource();
+    $('data-realtime').classList.toggle('hidden', source !== 'realtime');
     $('data-synth').classList.toggle('hidden', source !== 'synthetic');
     $('data-import').classList.toggle('hidden', source !== 'imported');
     refreshImportInfo();
     renderDataSummary();
+    renderRealtimeStatus();
     updateSourceBadges();
   }
 
@@ -978,7 +1416,18 @@
       var settings = collectSettings();
       var source = currentSource();
       var preview;
-      if (source === 'imported') {
+      if (source === 'realtime') {
+        var feed = state.realtime.data;
+        if (!feed) throw new Error('Belum ada data real-time. Tekan Ambil / Refresh Data terlebih dahulu.');
+        if (feed.provider !== $('rt-provider').value || feed.symbolId !== $('rt-symbol').value) {
+          throw new Error('Pilihan provider/simbol berubah. Tekan Ambil / Refresh Data terlebih dahulu.');
+        }
+        if (feed.timeframeMinutes !== settings.baseTimeframeMinutes) {
+          throw new Error('Timeframe data real-time (' + tfLabel(feed.timeframeMinutes) + ') berbeda dari pengaturan. Tekan Ambil / Refresh Data untuk timeframe baru.');
+        }
+        Core.validateCandles(feed.candles);
+        preview = feed.candles.slice(-5);
+      } else if (source === 'imported') {
         if (!state.imported) throw new Error('Belum ada file impor. Pilih file CSV/JSON terlebih dahulu.');
         Core.validateCandles(state.imported.candles);
         preview = state.imported.candles.slice(-5);
@@ -1027,6 +1476,8 @@
     } catch (e) { /* validasi saat dijalankan/disimpan */ }
     invalidateResults();
     updateSourceBadges();
+    renderDataSummary();
+    renderRealtimeStatus();
   }
 
   function onSourceChanged() {
@@ -1046,8 +1497,23 @@
         });
         state.data.preview = generated.slice(-5);
       } catch (e) { state.data.preview = null; }
-    } else if (state.imported) {
-      state.data.preview = state.imported.candles.slice(-5);
+    } else if (state.prefs.source === 'imported') {
+      if (state.imported) state.data.preview = state.imported.candles.slice(-5);
+    } else if (state.prefs.source === 'realtime') {
+      var d = state.realtime.data;
+      if (d && realtimeMatchesSelection(d)) state.data.preview = d.candles.slice(-5);
+      var needFetch = !d || !realtimeMatchesSelection(d);
+      if (needFetch && hasNativeBridge()) {
+        invalidateResults();
+        updateDataUI();
+        renderDataPreview();
+        requestMarketData({ auto: true });
+        return;
+      }
+      if (needFetch && !hasNativeBridge()) {
+        state.realtime.error = 'Pengambilan data pasar hanya tersedia di aplikasi Android (APK). Di browser gunakan data sintetis atau impor.';
+        showDataError(state.realtime.error);
+      }
     }
     invalidateResults();
     updateDataUI();
@@ -1078,6 +1544,7 @@
     if (name === 'data') {
       renderDataSummary();
       renderDataPreview();
+      renderRealtimeStatus();
     } else if (name === 'paper') {
       renderPaper();
     } else if (name === 'scan') {
@@ -1113,6 +1580,14 @@
     }
     $('data-bars').addEventListener('input', onConfigEdited);
     $('data-seed').addEventListener('input', onConfigEdited);
+    $('rt-refresh').addEventListener('click', function () { requestMarketData(); });
+    $('rt-provider').addEventListener('change', onRealtimeSelectionChanged);
+    $('rt-symbol').addEventListener('change', onRealtimeSelectionChanged);
+    $('rt-autorefresh').addEventListener('change', onAutoRefreshChanged);
+    $('rt-key-clear').addEventListener('click', onClearApiKey);
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible') realtimeTick();
+    });
     ['set-balance', 'set-risk', 'set-atr', 'set-rr', 'set-fee', 'set-slip', 'set-maxpos', 'set-timeframe'].forEach(function (id) {
       $(id).addEventListener('change', onSettingsEdited);
     });
@@ -1120,9 +1595,11 @@
 
   // ---------- BOOT ----------
   function boot() {
+    window.__tradingMarketResponse = handleMarketResponse;
     loadPrefs();
     loadPaperFromStorage();
     populateStrategySelects();
+    populateRealtimeControls();
     if (state.paper.account) {
       var exists = false;
       for (var i = 0; i < $('paper-strategy').options.length; i += 1) {
@@ -1137,6 +1614,15 @@
     switchTab('backtest');
     updateDataUI();
     renderPaper();
+    updateRealtimeBusyUI();
+    state.realtime.timer = setInterval(realtimeTick, 15000);
+    if (state.prefs.source === 'realtime' && hasNativeBridge()) {
+      setTimeout(function () {
+        if (currentSource() === 'realtime' && !state.realtime.data && !state.realtime.loading && !state.realtime.error) {
+          requestMarketData({ auto: true });
+        }
+      }, 300);
+    }
   }
 
   boot();
