@@ -6,7 +6,7 @@
 
 import http from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
-import { generateSyntheticCandles } from './data.js';
+import { generateSyntheticCandles } from './dataCore.js';
 
 function hashSeed(text) {
   let hash = 2166136261;

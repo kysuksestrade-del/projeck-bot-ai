@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { generateSyntheticCandles } from '../src/data.js';
-import { scanLatestSignal, timeframeToMinutes } from '../src/scanner.js';
+import { scanAllStrategies, scanLatestSignal, timeframeToMinutes } from '../src/scanner.js';
 
 describe('Scanner sinyal candle terakhir', () => {
   test('timeframeToMinutes memetakan timeframe umum dan menolak yang tidak didukung', () => {
@@ -24,6 +24,22 @@ describe('Scanner sinyal candle terakhir', () => {
       assert.ok(scan.signal.confidence >= 0 && scan.signal.confidence <= 1);
       assert.equal(typeof scan.signal.reason, 'string');
     }
+  });
+
+  test('scanAllStrategies sama dengan scanLatestSignal per strategi', () => {
+    const candles = generateSyntheticCandles({ bars: 650, seed: 42 });
+    const all = scanAllStrategies({ candles, baseTimeframeMinutes: 15 });
+    assert.equal(all.signals.length, 8);
+    assert.ok(all.atr > 0);
+    assert.equal(all.lastCandle.time, candles[candles.length - 1].time);
+    for (const row of all.signals) {
+      const single = scanLatestSignal({ candles, strategyId: row.id, baseTimeframeMinutes: 15 });
+      assert.deepEqual(row.signal, single.signal, row.id);
+      assert.deepEqual(all.momentum, single.momentum, row.id);
+      assert.equal(all.atr, single.atr);
+    }
+    assert.throws(() => scanAllStrategies({ candles: candles.slice(0, 1) }), /minimal 2 bar/);
+    assert.throws(() => scanAllStrategies({ candles, baseTimeframeMinutes: 0 }), /baseTimeframeMinutes/);
   });
 
   test('scanLatestSignal memvalidasi input', () => {

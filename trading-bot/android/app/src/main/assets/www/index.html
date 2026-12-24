@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b1220">
+  <title>Trading Bot</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">TB</span>
+      <div>
+        <h1>Trading Bot</h1>
+        <p>Analisis &middot; Backtest &middot; Paper Trading</p>
+      </div>
+    </div>
+    <span class="pill">Offline</span>
+  </header>
+
+  <div class="disclaimer">
+    Alat latihan. Data sintetis &ne; pasar nyata. Tidak ada order dikirim dari aplikasi ini. Bukan jaminan profit.
+  </div>
+
+  <nav class="tabs" id="tabs" aria-label="Menu utama">
+    <button type="button" data-tab="backtest" class="active">Backtest</button>
+    <button type="button" data-tab="scan">Sinyal</button>
+    <button type="button" data-tab="paper">Paper</button>
+    <button type="button" data-tab="data">Data</button>
+    <button type="button" data-tab="info">Info</button>
+  </nav>
+
+  <main>
+    <!-- BACKTEST -->
+    <section id="tab-backtest" class="tab active">
+      <div class="card">
+        <div class="row-between">
+          <h2>Backtest</h2>
+          <span class="badge" id="bt-source">-</span>
+        </div>
+        <label>Strategi
+          <select id="bt-strategy"></select>
+        </label>
+        <button type="button" id="bt-run" class="primary">Jalankan Backtest</button>
+        <p class="hint">Sinyal dievaluasi di close candle, eksekusi di open candle berikutnya. SL/TP berbasis ATR dicek dengan high/low; stop loss diprioritaskan bila keduanya tersentuh.</p>
+      </div>
+      <div id="bt-error" class="alert error hidden"></div>
+      <div id="bt-results"></div>
+    </section>
+
+    <!-- SCAN -->
+    <section id="tab-scan" class="tab">
+      <div class="card">
+        <div class="row-between">
+          <h2>Scan Sinyal</h2>
+          <span class="badge" id="scan-source">-</span>
+        </div>
+        <p class="hint">Menilai 8 strategi pada candle close terakhir + momentum multi-timeframe (skor -100 s/d 100).</p>
+        <button type="button" id="scan-run" class="primary">Scan Sekarang</button>
+      </div>
+      <div id="scan-error" class="alert error hidden"></div>
+      <div id="scan-results"></div>
+    </section>
+
+    <!-- PAPER -->
+    <section id="tab-paper" class="tab">
+      <div class="card">
+        <div class="row-between">
+          <h2>Paper Trading</h2>
+          <span class="badge" id="paper-source">-</span>
+        </div>
+        <label>Strategi
+          <select id="paper-strategy"></select>
+        </label>
+        <label>Jumlah candle baru per run (data sintetis)
+          <input id="paper-window" type="number" min="50" max="2000" step="50" value="300" inputmode="numeric">
+        </label>
+        <div class="btn-row">
+          <button type="button" id="paper-run" class="primary">Jalankan Replay</button>
+          <button type="button" id="paper-reset" class="danger">Reset Akun</button>
+        </div>
+        <p class="hint">Akun paper tersimpan di perangkat. Setiap replay menambah candle baru lalu menghitung ulang secara deterministik; trade final tidak dihitung ganda. Untuk data impor, semua candle setelah posisi terakhir diproses.</p>
+      </div>
+      <div id="paper-error" class="alert error hidden"></div>
+      <div id="paper-notice" class="alert info hidden"></div>
+      <div id="paper-results"></div>
+    </section>
+
+    <!-- DATA -->
+    <section id="tab-data" class="tab">
+      <div class="card">
+        <h2>Sumber Data</h2>
+        <div class="radio-row">
+          <label class="radio"><input type="radio" name="source" value="synthetic" checked> Sintetis (demo)</label>
+          <label class="radio"><input type="radio" name="source" value="imported"> Impor CSV/JSON</label>
+        </div>
+        <div id="data-synth">
+          <div class="grid2">
+            <label>Jumlah bar
+              <input id="data-bars" type="number" min="100" max="3000" step="100" value="800" inputmode="numeric">
+            </label>
+            <label>Seed
+              <input id="data-seed" type="number" step="1" value="42" inputmode="numeric">
+            </label>
+          </div>
+          <p class="hint">Data sintetis deterministik untuk demo/latihan, bukan data pasar nyata.</p>
+        </div>
+        <div id="data-import" class="hidden">
+          <label class="file-label">Pilih file CSV/JSON
+            <input id="data-file" type="file" accept=".csv,.json,text/csv,application/json,text/plain">
+          </label>
+          <p class="hint" id="data-import-info">Format CSV: time,open,high,low,close,volume (volume opsional). Maks 5000 bar. JSON: array candle dengan time dalam milidetik epoch.</p>
+        </div>
+        <p class="hint" id="data-summary">-</p>
+      </div>
+
+      <div class="card">
+        <h2>Pengaturan Risiko &amp; Waktu</h2>
+        <div class="grid2">
+          <label>Saldo awal
+            <input id="set-balance" type="number" min="100" step="100" value="10000" inputmode="decimal">
+          </label>
+          <label>Risiko / trade (%)
+            <input id="set-risk" type="number" min="0.1" max="100" step="0.1" value="1" inputmode="decimal">
+          </label>
+          <label>ATR SL multiple
+            <input id="set-atr" type="number" min="0.1" max="20" step="0.1" value="2" inputmode="decimal">
+          </label>
+          <label>Take profit (R)
+            <input id="set-rr" type="number" min="0.1" max="20" step="0.1" value="2" inputmode="decimal">
+          </label>
+          <label>Fee per sisi (0.0002 = 0.02%)
+            <input id="set-fee" type="number" min="0" max="0.1" step="0.0001" value="0.0002" inputmode="decimal">
+          </label>
+          <label>Slippage (0.0002 = 0.02%)
+            <input id="set-slip" type="number" min="0" max="0.1" step="0.0001" value="0.0002" inputmode="decimal">
+          </label>
+          <label>Maks posisi (% saldo)
+            <input id="set-maxpos" type="number" min="1" max="100" step="1" value="100" inputmode="decimal">
+          </label>
+          <label>Timeframe dasar (menit)
+            <select id="set-timeframe">
+              <option value="1">1 (M1)</option>
+              <option value="5">5 (M5)</option>
+              <option value="15" selected>15 (M15)</option>
+              <option value="30">30 (M30)</option>
+              <option value="60">60 (H1)</option>
+              <option value="240">240 (H4)</option>
+              <option value="1440">1440 (D1)</option>
+            </select>
+          </label>
+        </div>
+        <p class="hint">Gunakan titik untuk desimal (contoh 0.0002). Timeframe dasar dipakai untuk resampling momentum (1x, 4x, 16x).</p>
+        <button type="button" id="data-apply" class="secondary">Simpan &amp; Muat Ulang Data</button>
+        <p id="data-ok" class="ok-text hidden"></p>
+      </div>
+
+      <div id="data-error" class="alert error hidden"></div>
+      <div id="data-preview" class="card hidden"></div>
+    </section>
+
+    <!-- INFO -->
+    <section id="tab-info" class="tab">
+      <div class="card">
+        <h2>8 Strategi</h2>
+        <div id="info-strategies"></div>
+      </div>
+      <div class="card">
+        <h2>Aturan &amp; Batasan</h2>
+        <ul class="plain-list">
+          <li>Satu posisi pada satu waktu; belum ada trailing stop, partial take profit, atau averaging.</li>
+          <li>SL/TP berbasis ATR; SL dicek lebih dulu jika SL dan TP tersentuh di candle yang sama (konservatif).</li>
+          <li>Biaya fee per sisi + slippage per eksekusi; ukuran posisi dibatasi risiko per trade dan maks posisi.</li>
+          <li>Momentum memakai RSI, ROC, MACD histogram, Stochastic, dan ADX pada timeframe 1x/4x/16x; hanya bar yang sudah close (tanpa lookahead).</li>
+          <li>Backtest tidak memperhitungkan gap berita, likuiditas, swap, atau slippage ekstrem.</li>
+          <li>Hasil di data sintetis hanya latihan dan bukan indikator performa pasar nyata.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h2>Tentang Aplikasi</h2>
+        <p class="hint">APK ini berjalan <strong>offline</strong> tanpa izin INTERNET. Untuk mode live MT5, gunakan CLI di PC dengan bridge lokal (default terkunci; tetap mulai dari akun demo). Jangan pernah membagikan token/API key.</p>
+        <p class="hint">Trading Bot v1.0.0 &middot; engine JavaScript lokal (8 strategi, momentum multi-timeframe, backtest, paper trading).</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="app-footer">Trading Bot &middot; Offline &middot; Bukan nasihat keuangan</footer>
+
+  <script src="core.bundle.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

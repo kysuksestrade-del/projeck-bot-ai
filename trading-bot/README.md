@@ -35,15 +35,21 @@ trading-bot/
     risk.js            Ukuran posisi & bracket SL/TP
     backtest.js        Engine backtest event-driven
     scanner.js         Sinyal pada candle terakhir (untuk scan/live)
-    paperAccount.js    Akun paper persisten + replay bertahap
-    data.js            Generator data sintetis deterministik + parser CSV/JSON
+    dataCore.js        Inti data murni (validasi candle, generator sintetis, CSV) untuk CLI & WebView
+    data.js            Wrapper Node untuk baca file + re-export dataCore
+    paperCore.js       Inti akun paper murni (buat akun, replay bertahap) untuk CLI & WebView
+    paperAccount.js    Akun paper persisten (wrapper file) + re-export paperCore
     config.js          Pembaca .env & konfigurasi (tanpa membocorkan token)
     mt5Bridge.js       Klien HTTP bridge MT5 (guard lokal + live)
     mt5BridgeSim.js    Simulator bridge lokal (dry-run)
     cli.js             CLI: strategies, demo, backtest, scan, paper, live
   scripts/
     mt5-bridge-sim.js  Server simulator bridge lokal
-  tests/               48 test (node:test)
+    build-web.mjs      Bundler engine JS murni -> core.bundle.js untuk WebView
+    make-icon.mjs      Generator ikon PNG launcher Android (tanpa dependency)
+    build-apk.ps1      Build APK debug manual (aapt2, javac, d8, zipalign, apksigner)
+  android/             Proyek WebView Android offline (tanpa izin INTERNET)
+  tests/               56 test (node:test)
   .env.example         Contoh konfigurasi (tanpa token asli)
 ```
 
@@ -51,7 +57,7 @@ trading-bot/
 
 ```bash
 cd trading-bot
-npm test                              # 48 test
+npm test                              # 56 test
 node src/cli.js demo --strategy all   # backtest semua strategi pada data sintetis
 node src/cli.js strategies            # daftar strategi & parameter default
 node src/cli.js scan --synthetic      # sinyal terakhir semua strategi
@@ -60,7 +66,33 @@ node src/cli.js paper --synthetic     # paper trading replay (state di data/pape
 
 Atau lewat npm script: `npm start`, `npm run demo`, `npm run scan`, `npm run paper`, `npm run bridge:sim`.
 
-## Memakai data nyata (CSV/JSON)
+## APK Android (offline, untuk HP)
+
+Proyek Android ada di `android/` (WebView + engine JavaScript yang sama, dibundel ke `core.bundle.js`). APK **tidak meminta izin INTERNET** dan tidak bisa mengirim order; isinya:
+
+- **Backtest** 8 strategi (sintetis atau CSV/JSON impor) + kurva ekuitas & daftar trade.
+- **Sinyal**: scan candle close terakhir semua strategi + momentum multi-timeframe.
+- **Paper**: replay persisten di penyimpanan perangkat (`localStorage`), trade final tidak dihitung ganda, posisi provisional ditandai.
+- **Data**: sumber sintetis (jumlah bar & seed) atau impor CSV/JSON (maks 5000 bar / 4 MB) + pengaturan risiko & timeframe dasar. API Android `minSdk 24`, `targetSdk 35`, berjalan di WebView lokal tanpa akses jaringan.
+
+Build APK debug (butuh Android SDK + JDK; di mesin ini sudah terpasang):
+
+```powershell
+cd trading-bot
+npm run build:apk
+# Output: dist\TradingBot-debug.apk (di-ignore git; build ulang kapan saja)
+```
+
+Script `scripts/build-apk.ps1` menjalankan `scripts/build-web.mjs`, `scripts/make-icon.mjs`, `aapt2`, `javac`, `d8`, `zipalign`, dan `apksigner` (debug keystore lokal di `android/.debug.keystore`, di-ignore git). Untuk membangun hanya bundle web: `npm run build:web`.
+
+Install ke HP:
+
+1. Transfer `dist\TradingBot-debug.apk` ke HP (kabel/kirim file), lalu buka dan izinkan "install unknown apps" untuk aplikasi file manager.
+2. Atau lewat USB debugging: `adb install -r dist\TradingBot-debug.apk`.
+
+Format impor di HP sama seperti CSV di atas. JSON memakai `time` dalam milidetik epoch (`[{"time":1736121600000,"open":...,"high":...,"low":...,"close":...,"volume":...}]` atau `{ "candles": [...] }`). Keterbatasan APK: hanya data sintetis + impor manual (belum ada pengambilan data pasar otomatis), tanpa live order (untuk live gunakan CLI di PC + bridge MT5), dan batas data sintetis akun paper 3000 bar. Tekan **Reset Akun** dua kali untuk menghapus akun paper di perangkat.
+
+## Memakai data nyata (CSV/JSON, CLI)
 
 Format CSV (pemisah koma atau titik koma), header wajib `time/date/datetime/timestamp, open, high, low, close` dan `volume` opsional. Waktu bisa ISO-8601 atau epoch detik/milidetik. Data harus terurut naik.
 
@@ -135,4 +167,4 @@ Pada mode live, order memakai bracket SL/TP dari ATR & RR pada harga close terak
 npm test
 ```
 
-Mencakup: indikator, resampling & momentum tanpa lookahead, 8 strategi (entry buy/sell, kausalitas sinyal), risiko & bracket, backtest (akuntansi trade, fee, determinisme, no lookahead), scanner, data/CSV/konfigurasi, paper account persisten, guard bridge MT5 + simulator, dan CLI end-to-end (termasuk live ke simulator).
+Mencakup: indikator, resampling & momentum tanpa lookahead, 8 strategi (entry buy/sell, kausalitas sinyal), risiko & bracket, backtest (akuntansi trade, fee, determinisme, no lookahead), scanner (termasuk `scanAllStrategies`), data/CSV/konfigurasi, paper account persisten, guard bridge MT5 + simulator, CLI end-to-end (termasuk live ke simulator), bundle WebView (API sama dengan modul Node), dan kelengkapan proyek APK Android (manifest tanpa izin INTERNET, aset lokal tanpa URL jaringan).

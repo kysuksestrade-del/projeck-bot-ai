@@ -7,7 +7,7 @@
  * Bridge ini tidak mengirim order sendiri; IA hanya meneruskan ke bridge yang Anda jalankan.
  */
 
-import { validateCandles } from './data.js';
+import { validateCandles } from './dataCore.js';
 
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
 

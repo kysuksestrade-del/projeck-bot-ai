@@ -6,3 +6,9 @@ data/
 *.log
 __pycache__/
 *.pyc
+# Android build artifacts (APK debug dibuat ulang oleh scripts/build-apk.ps1)
+android/build/
+android/.debug.keystore
+android/app/src/main/assets/www/core.bundle.js
+dist/
+*.apk

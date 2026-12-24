@@ -10,6 +10,8 @@
     "scan": "node src/cli.js scan --synthetic",
     "paper": "node src/cli.js paper --synthetic",
     "bridge:sim": "node scripts/mt5-bridge-sim.js",
+    "build:web": "node scripts/build-web.mjs",
+    "build:apk": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-apk.ps1",
     "test": "node --test"
   },
   "engines": {
