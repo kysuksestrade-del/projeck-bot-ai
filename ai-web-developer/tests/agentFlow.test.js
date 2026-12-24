@@ -178,6 +178,11 @@ describe('Alur agen lokal end-to-end', () => {
     assert.match(projectReport.content, /Status: LULUS/);
     assert.match(projectReport.content, /## Hasil Pengujian Otomatis/);
     assert.match(projectReport.content, /Generator lokal \(OpenAI belum dikonfigurasi\)/);
+    assert.match(projectReport.content, /## Rencana & Skill Lokal/);
+    assert.match(projectReport.content, /## Quality Gate Lokal/);
+    assert.match(projectReport.content, /Quality gate lokal|Quality Gate Lokal/);
+    assert.equal(projectReport.metadata?.app_type, 'company_profile');
+    assert.equal(projectReport.metadata?.quality_gate?.passed, true);
     assert.ok(Number(projectReport.metadata?.tests?.tests) > 0);
     assert.equal(projectReport.metadata?.tests?.passed, true);
 

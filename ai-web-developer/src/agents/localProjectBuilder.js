@@ -1,4 +1,7 @@
-import { buildSavingsTrackerFiles, detectLocalAppType } from './localSavingsBuilder.js';
+import { buildSavingsTrackerFiles } from './localSavingsBuilder.js';
+import { analyzeLocalProject, detectLocalAppType } from './localProjectPlanner.js';
+import { buildVariantFiles } from './localVariantBuilders.js';
+import { runLocalQualityGate } from './localQualityGate.js';
 
 export function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, (char) => {
@@ -919,12 +922,20 @@ CREATE TABLE IF NOT EXISTS contact_messages (
 }
 
 export function buildTemplateFiles({ project, client }) {
+  const appType = detectLocalAppType(project);
   // Permintaan berupa aplikasi tabungan/penghitung uang harian dibuatkan aplikasi fungsional, bukan landing page profil.
-  if (detectLocalAppType(project) === 'savings_tracker') {
+  if (appType === 'savings_tracker') {
     return buildSavingsTrackerFiles({ project, client });
   }
 
-  const businessName = String(project.name || client.business_name || 'Bisnis Anda').trim();
+  const businessName = String(project.name || client?.business_name || 'Bisnis Anda').trim();
+  const backendSource = buildBackendServer({ businessName });
+
+  if (appType !== 'company_profile') {
+    const variantFiles = buildVariantFiles({ appType, project, client, backendSource });
+    if (variantFiles) return variantFiles;
+  }
+
   const tagline = 'Solusi digital yang mudah diakses dan profesional.';
   const description =
     String(project.description || '').trim() ||
@@ -960,21 +971,32 @@ export function buildTemplateFiles({ project, client }) {
     'public/index.html': html,
     'public/styles.css': TEMPLATE_STYLES,
     'public/app.js': TEMPLATE_APP_JS,
-    'backend/server.js': buildBackendServer({ businessName }),
+    'backend/server.js': backendSource,
     'database/schema.sql': buildSiteSchema({ project, client }),
     'tests/project.test.js': buildGeneratedTest({ businessName }),
   };
 }
 
 export async function buildLocalWebsite({ project, client, executeTool }) {
+  const plan = analyzeLocalProject(project);
   const files = buildTemplateFiles({ project, client });
+  const qualityGate = runLocalQualityGate(files, { appType: plan.appType });
+
+  if (!qualityGate.passed) {
+    const failed = qualityGate.checks
+      .filter((check) => check.status === 'fail')
+      .map((check) => `${check.label} (${check.detail})`)
+      .join('; ');
+    throw new Error(`Quality gate lokal gagal sebelum file ditulis: ${failed}`);
+  }
+
   const written = [];
 
   for (const [filePath, content] of Object.entries(files)) {
     const result = await executeTool('write_project_file', {
       file_path: filePath,
       content,
-      description: 'Dibuat oleh generator lokal (mode tanpa OpenAI).',
+      description: `Dibuat oleh generator lokal (${plan.label}).`,
     });
     if (result?.error) {
       throw new Error(`Gagal menulis ${filePath}: ${result.error}`);
@@ -995,15 +1017,23 @@ export async function buildLocalWebsite({ project, client, executeTool }) {
     };
   }
 
-  const appType = detectLocalAppType(project);
-  const summary =
+  const appType = plan.appType;
+  const qualityNote = `Quality gate lokal lulus (${qualityGate.passedCount}/${qualityGate.total} cek).`;
+  const baseSummary =
     appType === 'savings_tracker'
       ? `Aplikasi tabungan harian "${project.name}" dibuat dengan generator lokal: catat uang masuk & pengeluaran, saldo otomatis, riwayat lengkap dengan tanggal dan tujuan, backend Node.js, schema database MySQL, dan pengujian otomatis.`
-      : `Website "${project.name}" dibuat dengan generator lokal: frontend responsif, backend Node.js, ` +
-        'schema database MySQL, dan pengujian otomatis.';
+      : appType === 'company_profile'
+        ? `Website "${project.name}" dibuat dengan generator lokal: frontend responsif, backend Node.js, ` +
+          'schema database MySQL, dan pengujian otomatis.'
+        : `${plan.label} "${project.name}" dibuat dengan generator lokal: ${plan.features.slice(0, 4).join(', ')}, ` +
+          'backend Node.js, schema database MySQL, dan pengujian otomatis.';
+  const summary = `${baseSummary} ${qualityNote}`;
 
   return {
     mode: 'local',
+    appType,
+    plan,
+    qualityGate,
     summary,
     files: written,
     testResult,

@@ -13,6 +13,8 @@ import { sendProjectUpdate } from '../services/whatsappService.js';
 import { createProjectToolExecutor } from '../tools/projectTools.js';
 import { ensureProjectStarterFiles } from '../services/projectWorkspaceService.js';
 import { buildLocalWebsite } from './localProjectBuilder.js';
+import { formatLocalPlanLines } from './localProjectPlanner.js';
+import { formatQualityGateLines, summarizeQualityGate } from './localQualityGate.js';
 import { CODING_TOOLS, buildDeveloperPrompt, buildProblemSolvingPrompt } from './prompts.js';
 
 const activeJobs = new Map();
@@ -135,6 +137,8 @@ function buildBuildReportContent({
   repairUsed,
   instructions,
   deploymentFiles,
+  plan = null,
+  qualityGate = null,
 }) {
   const testSummary = summarizeTests(tests);
   return [
@@ -150,6 +154,8 @@ function buildBuildReportContent({
     '## File Proyek',
     ...(files.length ? files.map((file) => `- ${file}`) : ['- (tidak ada file yang tercatat)']),
     '',
+    ...(plan ? ['## Rencana & Skill Lokal', ...formatLocalPlanLines(plan), ''] : []),
+    ...(qualityGate ? ['## Quality Gate Lokal', ...formatQualityGateLines(qualityGate), ''] : []),
     '## Hasil Pengujian Otomatis',
     `- Status: ${testSummary.passed ? 'LULUS' : 'GAGAL'}`,
     `- Total test: ${testSummary.tests}`,
@@ -213,6 +219,7 @@ async function executeProjectBuild(projectId, { instructions = '', trigger = 'ad
     let iterations = 0;
     let totalToolCalls = 0;
     let repairUsed = false;
+    let localResult = null;
 
     if (mode === 'openai') {
       const systemPrompt = buildDeveloperPrompt({ project, client, instructions });
@@ -236,6 +243,7 @@ async function executeProjectBuild(projectId, { instructions = '', trigger = 'ad
       const local = await buildLocalWebsite({ project, client, executeTool });
       reply = local.summary;
       iterations = 1;
+      localResult = local;
     }
 
     // Verifikasi akhir selalu dijalankan ulang terhadap kondisi file terbaru.
@@ -267,6 +275,8 @@ async function executeProjectBuild(projectId, { instructions = '', trigger = 'ad
           repairUsed,
           instructions,
           deploymentFiles: [],
+          plan: localResult?.plan ?? null,
+          qualityGate: localResult?.qualityGate ?? null,
         }),
         status: 'draft',
         metadata: {
@@ -277,6 +287,8 @@ async function executeProjectBuild(projectId, { instructions = '', trigger = 'ad
           iterations,
           tool_calls: totalToolCalls,
           repair_used: repairUsed,
+          app_type: localResult?.appType ?? null,
+          quality_gate: summarizeQualityGate(localResult?.qualityGate),
         },
       });
 
@@ -372,6 +384,8 @@ async function executeProjectBuild(projectId, { instructions = '', trigger = 'ad
         repairUsed,
         instructions,
         deploymentFiles,
+        plan: localResult?.plan ?? null,
+        qualityGate: localResult?.qualityGate ?? null,
       }),
       status: 'final',
       metadata: {
@@ -386,6 +400,8 @@ async function executeProjectBuild(projectId, { instructions = '', trigger = 'ad
         repair_used: repairUsed,
         deployment_files: deploymentFiles,
         github: githubResult ? { repo_url: githubResult.repo_url, commit_sha: githubResult.commit_sha } : null,
+        app_type: localResult?.appType ?? null,
+        quality_gate: summarizeQualityGate(localResult?.qualityGate),
       },
     });
 

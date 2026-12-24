@@ -19,7 +19,7 @@ Sistem agen pengembangan website untuk digital agency: menerima kebutuhan client
 | 7 | Maintenance (tugas terjadwal, backup, laporan, scheduler) | Selesai |
 | 8 | Admin Dashboard (HTML/CSS/JS di `/admin/`) | Selesai |
 
-Seluruh phase sudah terpasang dan diuji (`npm test`: 94 test lulus, termasuk alur end-to-end mode lokal, auto-build dari chat, webhook WhatsApp, pipeline pesan Bot WhatsApp QR, jam operasional, kualitas balasan, pembuatan file proyek otomatis & editor file admin, penamaan folder proyek ringkas, generator lokal aplikasi tabungan harian, serta pengujian keamanan: header/CSP, CORS, rate limit 429, SSRF, dan webhook fail-closed).
+Seluruh phase sudah terpasang dan diuji (`npm test`: 98 test lulus, termasuk alur end-to-end mode lokal, auto-build dari chat, webhook WhatsApp, pipeline pesan Bot WhatsApp QR, jam operasional, kualitas balasan, pembuatan file proyek otomatis & editor file admin, penamaan folder proyek ringkas, skill senior developer mode lokal (6 jenis aplikasi, quality gate, laporan rencana), serta pengujian keamanan: header/CSP, CORS, rate limit 429, SSRF, dan webhook fail-closed).
 
 Ditambah fitur operasional:
 
@@ -132,7 +132,7 @@ Test membutuhkan MySQL berjalan. Semua data uji (client, proyek, folder proyek u
 | Aspek | Mode Lokal (tanpa `OPENAI_API_KEY`) | Mode OpenAI (`OPENAI_API_KEY` terisi, `AI_DEMO_MODE=false`) |
 | --- | --- | --- |
 | Customer support WhatsApp | Balasan berbasis aturan + klasifikasi intent (sapaan, proyek baru, bug, fitur, maintenance, pertanyaan) | Agen support dengan function calling (`create_project_request`, `get_project_summary`, dll.) |
-| Build website | Generator template full-stack: `public/` (HTML/CSS/JS), `backend/server.js` (ESM), `database/schema.sql`, `tests/`, `Dockerfile`, `deploy/DEPLOYMENT.md`. Untuk permintaan bertema tabungan/penghitung uang harian (pengeluaran & pemasukan), generator membuat **aplikasi tabungan fungsional** (form uang masuk/keluar, tanggal, tujuan, saldo otomatis, riwayat & localStorage); permintaan lain memakai template profil bisnis + formulir kontak | Agen developer menulis file lewat tool, menjalankan test, memperbaiki hingga lulus |
+| Build website | Generator template full-stack + skill lokal: `public/` (HTML/CSS/JS), `backend/server.js` (ESM), `database/schema.sql`, `tests/`, `Dockerfile`, `deploy/DEPLOYMENT.md`. 6 jenis aplikasi: `company_profile`, `savings_tracker`, `catalog_order`, `booking`, `portfolio_blog`, `dashboard_crud` (lihat bagian Skill Senior Developer Mode Lokal) | Agen developer menulis file lewat tool, menjalankan test, memperbaiki hingga lulus |
 | Perbaikan bug (problem solving) | **Jujur belum bisa memperbaiki**: hanya memeriksa file + menjalankan test, lalu membuat laporan draft "Belum Diperbaiki Otomatis" | Menganalisis kode, mengedit file, menjalankan test, laporan final hanya jika lulus |
 | Laporan | Selalu dibuat dari hasil nyata (test runner, aktivitas tool) | Sama |
 
@@ -141,6 +141,23 @@ Catatan penting:
 - Balasan support dan hasil build **tidak pernah mengklaim pekerjaan yang tidak dilakukan**. Pada mode lokal, laporan bug_fix berstatus `draft`, permintaan bug tidak ditandai selesai, dan status proyek tidak diubah seolah sudah diperbaiki.
 - Test runner proyek dijalankan di sandbox: hanya `node --test` di folder proyek, environment dibersihkan (hanya `PATH`, `SYSTEMROOT`, `TEMP`, `TMP`, `COMSPEC`, `NODE_ENV=test`), ada timeout, dan kredensial `.env` tidak diteruskan.
 - `AI_DEMO_MODE=true` memaksa mode lokal walaupun API key tersedia.
+
+### Skill Senior Developer Mode Lokal
+
+Mode lokal kini menjalankan alur kerja bergaya senior developer berbasis aturan/template (tanpa biaya API):
+
+1. **Perencanaan sebelum build** (`src/agents/localProjectPlanner.js`): membaca nama, deskripsi, dan kebutuhan proyek lalu menentukan jenis aplikasi, halaman/bagian, fitur utama, data/endpoint, kriteria penerimaan, dan checklist keamanan. Rencana dicatat di laporan proyek bagian **Rencana & Skill Lokal**.
+2. **6 jenis template fungsional** (`localProjectBuilder.js`, `localSavingsBuilder.js`, `localVariantBuilders.js`):
+   - `company_profile` - landing page profil bisnis + formulir kontak.
+   - `savings_tracker` - aplikasi tabungan/penghitung uang harian (saldo otomatis, riwayat, localStorage).
+   - `catalog_order` - katalog produk + formulir pesanan (nama, email, produk, jumlah, catatan).
+   - `booking` - layanan + formulir reservasi (tanggal, jam, validasi tanggal masa lalu).
+   - `portfolio_blog` - portofolio + tulis/hapus artikel lokal + formulir kontak.
+   - `dashboard_crud` - dashboard data/tugas: tambah, ubah status, cari, filter, hapus (localStorage).
+3. **Quality gate otomatis** (`src/agents/localQualityGate.js`) dijalankan sebelum file ditulis. Memeriksa: kelengkapan file wajib, pola XSS berisiko (`innerHTML`, `eval`, event inline, `javascript:` URL), secret/kredensial, guard path traversal backend, hardening backend (batas body, `nosniff`, `no-store`, validasi 422), aset eksternal/CDN, dasar aksesibilitas, dasar SEO, `package.json` ESM tanpa dependency, schema `utf8mb4` + InnoDB, dan ketersediaan test proyek. Jika ada cek gagal, build dihentikan dan error dicatat. Hasilnya masuk laporan bagian **Quality Gate Lokal** dan metadata laporan (`app_type`, `quality_gate`).
+4. **Test nyata**: setelah quality gate lulus, file ditulis lewat tool, `node --test` dijalankan di sandbox, dan laporan akhir hanya final jika pengujian benar-benar lulus.
+
+Batasan: mode lokal tetap berbasis aturan/template, belum bisa menalar bebas atau memperbaiki bug secara otomatis seperti LLM; untuk itu isi `OPENAI_API_KEY` (atau tambahkan provider kompatibel OpenAI di pengembangan berikutnya).
 
 ---
 
@@ -501,7 +518,7 @@ Sistem menerapkan hardening berlapis (Fase 1–4). Jangan pernah membagikan atau
 - **Eksekusi test proyek (`run_project_tests`)**: hanya file test di folder proyek (pola `*.test.js`, `test*.js`, `test.js`; tanpa symlink; maks. 50 file) yang dijalankan dengan daftar eksplisit `node --test`, `cwd` folder proyek, timeout `SANDBOX_COMMAND_TIMEOUT_MS` (30 detik), environment bersih tanpa kredensial, `HOME/TEMP/TMP/USERPROFILE` diarahkan ke folder sementara per-run. Dapat diblokir dengan `SANDBOX_TEST_EXECUTION_ENABLED=false`.
 - **Least privilege & minimisasi informasi**: `/api/health` publik hanya mengembalikan `status`, `service`, `timestamp`, dan status koneksi database (tanpa environment, uptime, latency, atau pesan error). Pesan error global tidak membocorkan stack trace di production.
 - **Backup**: `BACKUP_RETENTION` (default 10) menghapus file backup `.sql` lama otomatis. Akses folder `backups/` tetap dibatasi di level OS.
-- **Audit otomatis**: perubahan kode/konfigurasi diverifikasi dengan `npm test` (94 test, termasuk `securityHardening.test.js`, `webhookFailClosed.test.js`, `webhookUnsignedOptIn.test.js`, `adminAuth.test.js`) dan `npm audit --omit=dev`.
+- **Audit otomatis**: perubahan kode/konfigurasi diverifikasi dengan `npm test` (98 test, termasuk `securityHardening.test.js`, `webhookFailClosed.test.js`, `webhookUnsignedOptIn.test.js`, `adminAuth.test.js`, `localSkill.test.js`) dan `npm audit --omit=dev`.
 
 ### Checklist sebelum production
 

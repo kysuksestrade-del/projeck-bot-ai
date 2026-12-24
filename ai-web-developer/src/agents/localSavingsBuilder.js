@@ -7,18 +7,7 @@ function escapeHtml(value) {
   });
 }
 
-/**
- * Menentukan jenis aplikasi yang akan dibuat generator lokal (tanpa OpenAI)
- * berdasarkan nama, deskripsi, dan kebutuhan proyek.
- */
-export function detectLocalAppType(project = {}) {
-  const text = `${project.name || ''} ${project.description || ''} ${project.requirements || ''}`.toLowerCase();
-  const isFinanceApp =
-    /(tabung|tabungan|menabung|celengan|uang\s+harian|menghitung\s+uang|hitung\s+uang|keuangan\s+harian|pencatatan\s+keuangan|dompet\s+harian)/.test(
-      text,
-    ) || (/(pengeluaran|pemasukan)/.test(text) && /(saldo|tabung|harian|catat|hitung)/.test(text));
-  return isFinanceApp ? 'savings_tracker' : 'company_profile';
-}
+export { detectLocalAppType } from './localProjectPlanner.js';
 
 function buildSavingsStyles() {
   return `:root {
@@ -498,27 +487,77 @@ function buildSavingsAppJs() {
       });
 
     if (!historyBody) return;
+    historyBody.replaceChildren();
     if (!rows.length) {
-      historyBody.innerHTML = '<tr><td colspan="6"><div class="empty"><strong>Belum ada transaksi</strong>' +
-        (transactions.length ? 'Tidak ada transaksi untuk filter yang dipilih.' : 'Mulai catat uang masuk atau pengeluaran pertama Anda pada formulir di atas.') +
-        '</div></td></tr>';
+      var emptyRow = document.createElement('tr');
+      var emptyCell = document.createElement('td');
+      emptyCell.colSpan = 6;
+      var emptyBox = document.createElement('div');
+      emptyBox.className = 'empty';
+      var emptyTitle = document.createElement('strong');
+      emptyTitle.textContent = 'Belum ada transaksi';
+      emptyBox.appendChild(emptyTitle);
+      emptyBox.appendChild(document.createTextNode(
+        transactions.length ? 'Tidak ada transaksi untuk filter yang dipilih.' : 'Mulai catat uang masuk atau pengeluaran pertama Anda pada formulir di atas.'
+      ));
+      emptyCell.appendChild(emptyBox);
+      emptyRow.appendChild(emptyCell);
+      historyBody.appendChild(emptyRow);
       return;
     }
 
-    historyBody.innerHTML = rows.map(function (tx) {
+    var fragment = document.createDocumentFragment();
+    rows.forEach(function (tx) {
       var isIn = tx.type === 'in';
       var sign = isIn ? '+' : '-';
-      var badge = isIn ? '<span class="badge in">Uang Masuk</span>' : '<span class="badge out">Pengeluaran</span>';
       var balance = typeof balances[tx.id] === 'number' ? balances[tx.id] : 0;
-      return '<tr>' +
-        '<td class="nowrap">' + escapeHtml(formatDate(tx.date)) + '<div class="tx-sub">' + escapeHtml(tx.date) + '</div></td>' +
-        '<td>' + badge + '</td>' +
-        '<td><div class="tx-note">' + escapeHtml(tx.note || '-') + '</div></td>' +
-        '<td class="tx-amount ' + (isIn ? 'in' : 'out') + '">' + sign + ' ' + escapeHtml(formatRupiah(tx.amount)) + '</td>' +
-        '<td class="tx-amount">' + escapeHtml(formatRupiah(balance)) + '</td>' +
-        '<td><button type="button" class="btn btn-danger btn-sm" data-delete-id="' + escapeHtml(tx.id) + '">Hapus</button></td>' +
-        '</tr>';
-    }).join('');
+      var row = document.createElement('tr');
+
+      var dateCell = document.createElement('td');
+      dateCell.className = 'nowrap';
+      dateCell.appendChild(document.createTextNode(formatDate(tx.date)));
+      var dateSub = document.createElement('div');
+      dateSub.className = 'tx-sub';
+      dateSub.textContent = tx.date;
+      dateCell.appendChild(dateSub);
+      row.appendChild(dateCell);
+
+      var badgeCell = document.createElement('td');
+      var badge = document.createElement('span');
+      badge.className = isIn ? 'badge in' : 'badge out';
+      badge.textContent = isIn ? 'Uang Masuk' : 'Pengeluaran';
+      badgeCell.appendChild(badge);
+      row.appendChild(badgeCell);
+
+      var noteCell = document.createElement('td');
+      var noteBox = document.createElement('div');
+      noteBox.className = 'tx-note';
+      noteBox.textContent = tx.note || '-';
+      noteCell.appendChild(noteBox);
+      row.appendChild(noteCell);
+
+      var amountCell = document.createElement('td');
+      amountCell.className = 'tx-amount ' + (isIn ? 'in' : 'out');
+      amountCell.textContent = sign + ' ' + formatRupiah(tx.amount);
+      row.appendChild(amountCell);
+
+      var balanceCell = document.createElement('td');
+      balanceCell.className = 'tx-amount';
+      balanceCell.textContent = formatRupiah(balance);
+      row.appendChild(balanceCell);
+
+      var actionCell = document.createElement('td');
+      var deleteButton = document.createElement('button');
+      deleteButton.type = 'button';
+      deleteButton.className = 'btn btn-danger btn-sm';
+      deleteButton.setAttribute('data-delete-id', tx.id);
+      deleteButton.textContent = 'Hapus';
+      actionCell.appendChild(deleteButton);
+      row.appendChild(actionCell);
+
+      fragment.appendChild(row);
+    });
+    historyBody.appendChild(fragment);
   }
 
   if (dateInput && !dateInput.value) dateInput.value = todayIso();
