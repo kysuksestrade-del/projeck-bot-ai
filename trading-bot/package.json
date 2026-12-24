@@ -1,0 +1,18 @@
+{
+  "name": "trading-bot",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Bot analisis & backtest trading multi-strategi dengan momentum multi-timeframe, paper trading default, dan bridge MT5 opsional.",
+  "type": "module",
+  "scripts": {
+    "start": "node src/cli.js demo --strategy all",
+    "demo": "node src/cli.js demo --strategy all",
+    "scan": "node src/cli.js scan --synthetic",
+    "paper": "node src/cli.js paper --synthetic",
+    "bridge:sim": "node scripts/mt5-bridge-sim.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

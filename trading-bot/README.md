@@ -1,0 +1,138 @@
+# Trading Bot (Multi-Strategi + Momentum Multi-Timeframe)
+
+Bot analisis, backtest, dan **paper trading** pasar (default: forex/komoditas, tapi bisa dipakai untuk data candle apa pun) dengan **8 strategi**, **momentum multi-timeframe**, manajemen risiko, dan jalur **bridge MT5 lokal opsional**. Dibuat dengan Node.js murni (>= 20), **tanpa dependency eksternal**, dan **default-nya tidak pernah mengirim order ke broker**.
+
+> **Peringatan risiko:** bot ini alat bantu analisis/backtest, **bukan jaminan profit**. Hasil pada data sintetis hanya untuk latihan. Selalu uji di paper trading/akun demo dulu, gunakan modal yang siap rugi, dan jangan pernah membagikan API key/broker token ke chat atau commit git.
+
+## Fitur
+
+- **8 strategi** (`src/strategies.js`):
+  | ID | Nama | Ide dasar |
+  | --- | --- | --- |
+  | `ema_crossover` | EMA Crossover + Trend Filter | Cross EMA cepat/lambat searah tren, filter momentum |
+  | `rsi_reversal` | RSI Reversal | Entry saat RSI keluar dari oversold/overbought |
+  | `macd_momentum` | MACD Momentum Cross | Cross histogram MACD + filter momentum |
+  | `bollinger_breakout` | Bollinger Band Breakout | Breakout band atas/bawah dikonfirmasi momentum |
+  | `stochastic_cross` | Stochastic Oversold/Overbought Cross | Cross %K/%D di area ekstrem searah tren (EMA 50) |
+  | `momentum_roc` | Rate of Change Momentum | ROC menembus ambang + konfirmasi RSI |
+  | `multi_momentum` | Multi-Timeframe Momentum | Gabungan skor momentum 15m/1h/4h |
+  | `ensemble_vote` | Ensemble Multi-Strategi | Voting beberapa strategi; entry jika cukup banyak sepakat |
+- **Momentum multi-timeframe** (`src/momentum.js`, `src/resample.js`): candle di-resample otomatis ke timeframe lebih tinggi, lalu RSI, ROC, MACD histogram, Stochastic, dan ADX digabung menjadi skor -100..100 per timeframe dan skor gabungan berbobot. Hanya bar yang sudah selesai yang dipakai (tanpa lookahead).
+- **Backtest event-driven** (`src/backtest.js`): sinyal dievaluasi di close bar, dieksekusi di open bar berikutnya + slippage, SL/TP berbasis ATR dicek dengan high/low (SL diprioritaskan bila keduanya tersentuh dalam satu bar), fee dua sisi, ukuran posisi berbasis risiko per trade dan batas maksimum posisi, penutupan paksa di akhir data.
+- **Paper trading persisten** (`src/paperAccount.js`): akun paper disimpan di `data/paper-account.json` (diabaikan git), replay bertahap per window, trade yang sudah final tidak dihitung ganda.
+- **Bridge MT5 lokal opsional** (`src/mt5Bridge.js`, `src/mt5BridgeSim.js`): hanya mengizinkan host lokal, autentikasi Bearer token, order live **diblokir** kecuali `LIVE_TRADING_ENABLED=true` dan flag `--execute`. Simulator lokal tidak pernah meneruskan order ke broker.
+- **Keamanan**: token hanya di `.env`/environment (di `.gitignore`), tidak pernah dicetak ke output/error/test; URL bridge wajib `127.0.0.1`/`localhost`/`::1`; validasi input simbol/volume/order.
+
+## Struktur
+
+```
+trading-bot/
+  src/
+    indicators.js      SMA, EMA, RSI, MACD, Bollinger, ATR, Stochastic, ROC, ADX
+    resample.js        Resampling candle ke timeframe lebih tinggi (bucket UTC)
+    momentum.js        Skor momentum per timeframe & gabungan multi-timeframe
+    strategies.js      8 strategi (registry)
+    risk.js            Ukuran posisi & bracket SL/TP
+    backtest.js        Engine backtest event-driven
+    scanner.js         Sinyal pada candle terakhir (untuk scan/live)
+    paperAccount.js    Akun paper persisten + replay bertahap
+    data.js            Generator data sintetis deterministik + parser CSV/JSON
+    config.js          Pembaca .env & konfigurasi (tanpa membocorkan token)
+    mt5Bridge.js       Klien HTTP bridge MT5 (guard lokal + live)
+    mt5BridgeSim.js    Simulator bridge lokal (dry-run)
+    cli.js             CLI: strategies, demo, backtest, scan, paper, live
+  scripts/
+    mt5-bridge-sim.js  Server simulator bridge lokal
+  tests/               48 test (node:test)
+  .env.example         Contoh konfigurasi (tanpa token asli)
+```
+
+## Mulai cepat
+
+```bash
+cd trading-bot
+npm test                              # 48 test
+node src/cli.js demo --strategy all   # backtest semua strategi pada data sintetis
+node src/cli.js strategies            # daftar strategi & parameter default
+node src/cli.js scan --synthetic      # sinyal terakhir semua strategi
+node src/cli.js paper --synthetic     # paper trading replay (state di data/paper-account.json)
+```
+
+Atau lewat npm script: `npm start`, `npm run demo`, `npm run scan`, `npm run paper`, `npm run bridge:sim`.
+
+## Memakai data nyata (CSV/JSON)
+
+Format CSV (pemisah koma atau titik koma), header wajib `time/date/datetime/timestamp, open, high, low, close` dan `volume` opsional. Waktu bisa ISO-8601 atau epoch detik/milidetik. Data harus terurut naik.
+
+```csv
+time,open,high,low,close,volume
+2025-01-01T00:00:00Z,1.1000,1.1025,1.0980,1.1010,1200
+```
+
+```bash
+node src/cli.js backtest --file data/EURUSD_M15.csv --strategy multi_momentum --timeframe 15
+node src/cli.js backtest --file data/EURUSD_M15.csv --strategy ensemble_vote --params '{"minVotes":3}' --trades
+node src/cli.js scan --file data/EURUSD_M15.csv --strategy all --timeframe 15
+node src/cli.js paper --file data/EURUSD_M15.csv --strategy multi_momentum --window 200 --timeframe 15
+```
+
+Opsi umum: `--balance`, `--risk` (% per trade), `--atr-mult`, `--rr` (take profit dalam R), `--fee`, `--slippage`, `--json`. Timeframe dasar (`--timeframe` dalam menit, default 15) dipakai untuk resampling momentum ke 4x dan 16x-nya. JSON juga didukung: `[{"time":...,"open":...,"high":...,"low":...,"close":...,"volume":...}]` atau `{ "candles": [...] }`.
+
+## Konfigurasi `.env` (opsional)
+
+Salin `.env.example` menjadi `.env` lalu isi sesuai kebutuhan. Semua nilai punya default aman; **jangan pakai token broker asli untuk simulator**.
+
+| Variabel | Default | Keterangan |
+| --- | --- | --- |
+| `INITIAL_BALANCE` | `10000` | Saldo awal backtest/paper |
+| `RISK_PER_TRADE_PCT` | `1` | Risiko per trade (%) |
+| `ATR_STOP_MULTIPLE` | `2` | Jarak SL = ATR x nilai ini |
+| `TAKE_PROFIT_RR` | `2` | TP = jarak SL x nilai ini (R multiple) |
+| `FEE_RATE` | `0.0002` | Fee per sisi (proporsi notional) |
+| `SLIPPAGE_RATE` | `0.0002` | Slippage per eksekusi |
+| `MT5_BRIDGE_URL` | `http://127.0.0.1:8787` | Hanya host lokal yang diizinkan |
+| `MT5_BRIDGE_TOKEN` | kosong | Wajib untuk bridge/live; **rahasia**, jangan di-commit |
+| `LIVE_TRADING_ENABLED` | `false` | Harus `true` agar order live boleh dikirim |
+
+## Bridge MT5 & mode live (opsional, default terkunci)
+
+Repo ini **tidak** membawa Expert Advisor MQL5 yang sudah teruji. Yang tersedia adalah klien bridge + simulator lokal untuk menguji alur. Untuk broker nyata, Anda perlu menjalankan bridge lokal sendiri (mis. EA/socket bridge di terminal MT5) yang mengikuti kontrak HTTP:
+
+- `GET /health` → `{ "status": "ok" }` (tanpa token)
+- `GET /candles?symbol=EURUSD&timeframe=M15&count=500` → `{ "candles": [{ "time": <ms>, "open", "high", "low", "close", "volume" }] }`
+- `GET /account` → info akun
+- `POST /orders` body `{ symbol, side: "buy"|"sell", volume, sl?, tp?, comment?, magic? }` → `{ ok, orderId, ... }`
+- Semua endpoint kecuali `/health` wajib header `Authorization: Bearer <MT5_BRIDGE_TOKEN>`.
+
+Uji dengan simulator lokal (dry-run, tidak meneruskan order ke mana pun):
+
+```powershell
+$env:MT5_BRIDGE_TOKEN = "token-simulator-lokal-anda"
+$env:BRIDGE_SIM_PORT = "8787"
+node scripts/mt5-bridge-sim.js
+# terminal lain:
+$env:MT5_BRIDGE_TOKEN = "token-simulator-lokal-anda"
+$env:MT5_BRIDGE_URL = "http://127.0.0.1:8787"
+node src/cli.js live --symbol EURUSD --timeframe M15 --count 600 --strategy multi_momentum
+node src/cli.js live --symbol EURUSD --timeframe M15 --count 600 --strategy macd_momentum --execute
+# order hanya terkirim bila LIVE_TRADING_ENABLED=true
+```
+
+Pada mode live, order memakai bracket SL/TP dari ATR & RR pada harga close terakhir. Untuk broker nyata: jalankan bridge Anda di `127.0.0.1`, isi `MT5_BRIDGE_TOKEN` kuat dan unik, matikan izin withdrawal pada akun/API broker, mulai dari akun demo, dan set `LIVE_TRADING_ENABLED=true` hanya setelah yakin. Bot tetap hanya memproses sinyal saat CLI dijalankan (bukan proses otomatis 24 jam).
+
+## Asumsi & batasan
+
+- Backtest memakai satu posisi pada satu waktu; belum ada trailing stop, partial take profit, averaging, atau multi-posisi.
+- Harga eksekusi = open bar berikutnya dengan slippage; SL dicek sebelum TP bila keduanya tersentuh di bar yang sama (konservatif).
+- Data sintetis deterministik hanya untuk demo/test; hasilnya **tidak mencerminkan performa pasar nyata**.
+- Strategi memakai indikator klasik; parameter default tidak dioptimasi. Lakukan walk-forward/uji demo sebelum mempertimbangkan uang asli.
+- Mode `live` belum memiliki kill-switch harian/limit loss otomatis di sisi bot; gunakan batas risiko di akun broker dan pengawasan manual.
+- Tidak ada jaminan keamanan absolut: keamanan bridge bergantung pada implementasi bridge Anda, kerahasiaan token, dan isolasi jaringan lokal.
+
+## Test
+
+```bash
+npm test
+```
+
+Mencakup: indikator, resampling & momentum tanpa lookahead, 8 strategi (entry buy/sell, kausalitas sinyal), risiko & bracket, backtest (akuntansi trade, fee, determinisme, no lookahead), scanner, data/CSV/konfigurasi, paper account persisten, guard bridge MT5 + simulator, dan CLI end-to-end (termasuk live ke simulator).
